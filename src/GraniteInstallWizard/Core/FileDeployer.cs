@@ -6,7 +6,8 @@ namespace GraniteInstallWizard.Core;
 /// <summary>
 /// Copies each component from the release into the install folder, lays
 /// the Hotfix binaries over it, and clears the "downloaded from the
-/// internet" mark from every file.
+/// internet" mark from every file. Since v0.8.0 that includes the chosen
+/// BarTender build and Telemetry.
 /// </summary>
 public sealed class FileDeployer
 {
@@ -38,43 +39,61 @@ public sealed class FileDeployer
         else Directory.CreateDirectory(c.InstallRoot);
 
         foreach (var comp in c.EnabledComponents)
+            await DeployFolderAsync(c, comp.Title, c.ReleasePathFor(comp), c.InstallPathFor(comp), c.HotfixPathFor(comp), stamp, token);
+
+        // Add-ons that aren't IIS sites (v0.8.0). Only the chosen BarTender
+        // build is copied, not all twelve.
+        if (c.InstallBarTender)
+            await DeployFolderAsync(c, $"Label Printing (BarTender {c.EffectiveBarTenderVersion})", c.BarTenderReleasePath, c.BarTenderInstallPath, null, stamp, token);
+        if (c.InstallTelemetry)
+            await DeployFolderAsync(c, "Telemetry", c.TelemetryReleasePath, c.TelemetryInstallPath, null, stamp, token);
+
+        // One label folder for either build; it's kept on reinstall (label
+        // files are the client's own work).
+        if (c.LabelPrinting != LabelPrintingProvider.None)
         {
-            token.ThrowIfCancellationRequested();
-            string src = c.ReleasePathFor(comp);
-            string dst = c.InstallPathFor(comp);
-
-            if (Directory.Exists(dst) && Directory.EnumerateFileSystemEntries(dst).Any())
+            if (c.DryRun) Log(LogLevel.DryRun, $"Would create the label folder {c.LabelFolder}");
+            else if (!Directory.Exists(c.LabelFolder))
             {
-                string backup = $"{dst}.bak-{stamp}";
-                if (c.DryRun) Log(LogLevel.DryRun, $"Would rename the existing {dst} to {Path.GetFileName(backup)}");
-                else
-                {
-                    await MoveWithRetryAsync(dst, backup, token);
-                    Log(LogLevel.Warning, $"{dst} was not empty; renamed it to {Path.GetFileName(backup)}.");
-                }
+                Directory.CreateDirectory(c.LabelFolder);
+                Log(LogLevel.Info, $"Created the label folder {c.LabelFolder}. Copy the client's label files into it.");
             }
-
-            string? hotfix = c.HotfixPathFor(comp);
-            bool applyHotfix = c.ApplyHotfix && hotfix is not null;
-            string hotfixLabel = hotfix is null ? string.Empty : $"Hotfix\\{Path.GetFileName(hotfix)}";
-
-            if (c.DryRun)
-            {
-                Log(LogLevel.DryRun, $"Would copy {Path.GetFileName(src)} to {dst}");
-                if (applyHotfix) Log(LogLevel.DryRun, $"Would apply {hotfixLabel} over it (keeping appsettings, web.config and nlog.config)");
-                continue;
-            }
-
-            int copied = await Task.Run(() => CopyTree(src, dst, overlay: false, token), token);
-            Log(LogLevel.Info, $"Copied {Path.GetFileName(src)} ({copied} files).");
-            if (applyHotfix)
-            {
-                int patched = await Task.Run(() => CopyTree(hotfix!, dst, overlay: true, token), token);
-                Log(LogLevel.Info, $"Applied {hotfixLabel} ({patched} files).");
-            }
-            await Task.Run(() => { foreach (string f in Directory.EnumerateFiles(dst, "*", SearchOption.AllDirectories)) Unblock(f); }, token);
-            Log(LogLevel.Success, $"{comp.Title} files in place.");
         }
+    }
+
+    private async Task DeployFolderAsync(InstallContext c, string title, string src, string dst, string? hotfix, string stamp, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (Directory.Exists(dst) && Directory.EnumerateFileSystemEntries(dst).Any())
+        {
+            string backup = $"{dst}.bak-{stamp}";
+            if (c.DryRun) Log(LogLevel.DryRun, $"Would rename the existing {dst} to {Path.GetFileName(backup)}");
+            else
+            {
+                await MoveWithRetryAsync(dst, backup, token);
+                Log(LogLevel.Warning, $"{dst} was not empty; renamed it to {Path.GetFileName(backup)}.");
+            }
+        }
+
+        bool applyHotfix = c.ApplyHotfix && hotfix is not null;
+        string hotfixLabel = hotfix is null ? string.Empty : $"Hotfix\\{Path.GetFileName(hotfix)}";
+
+        if (c.DryRun)
+        {
+            Log(LogLevel.DryRun, $"Would copy {Path.GetFileName(src)} to {dst}");
+            if (applyHotfix) Log(LogLevel.DryRun, $"Would apply {hotfixLabel} over it (keeping appsettings, web.config and nlog.config)");
+            return;
+        }
+
+        int copied = await Task.Run(() => CopyTree(src, dst, overlay: false, token), token);
+        Log(LogLevel.Info, $"Copied {Path.GetFileName(src)} ({copied} files).");
+        if (applyHotfix)
+        {
+            int patched = await Task.Run(() => CopyTree(hotfix!, dst, overlay: true, token), token);
+            Log(LogLevel.Info, $"Applied {hotfixLabel} ({patched} files).");
+        }
+        await Task.Run(() => { foreach (string f in Directory.EnumerateFiles(dst, "*", SearchOption.AllDirectories)) Unblock(f); }, token);
+        Log(LogLevel.Success, $"{title} files in place.");
     }
 
     /// <summary>

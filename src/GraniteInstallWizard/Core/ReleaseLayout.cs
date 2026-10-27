@@ -69,16 +69,18 @@ public static class ReleaseLayout
     public static bool FileExists(string root, params string[] parts) => File.Exists(Resolve(root, parts));
 
     /// <summary>
-    /// Zips inside a V7 release that the core stack needs unpacked. Every
-    /// other inner zip (Telemetry, Scheduler, integrations, label printing,
-    /// the ERP database packs, client configs) is left alone.
+    /// Zips inside a V7 release that the wizard needs unpacked: the core
+    /// stack, and since v0.8.0 the add-ons it can install (Scheduler, both
+    /// label printing builds, Telemetry). Every other inner zip
+    /// (integrations, the ERP database packs, client configs) is left alone.
     /// </summary>
     public static bool IsNeededInnerZip(string fileName)
     {
         if (!fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) return false;
         string stem = Normalize(Path.GetFileNameWithoutExtension(fileName));
         if (stem is "granitescaffold" or "granitedatabase") return true;
-        foreach (var comp in GraniteComponent.CoreStack)
+        if (stem == Normalize(AddOnServices.BarTenderReleaseFolder) || stem == Normalize(AddOnServices.TelemetryReleaseFolder)) return true;
+        foreach (var comp in GraniteComponent.AllSites)
         {
             if (stem == Normalize(comp.ReleaseFolder)) return true;
             if (comp.HotfixFolder.Length > 0 && stem == Normalize(comp.HotfixFolder)) return true;

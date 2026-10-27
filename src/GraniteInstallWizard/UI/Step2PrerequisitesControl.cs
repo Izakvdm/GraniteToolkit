@@ -24,7 +24,7 @@ public sealed class Step2PrerequisitesControl : WizardStepControl
     private IReadOnlyList<PrereqStatus>? _status;
     private bool _checking;
 
-    public override string StepTitle => "Step 2 of 6: Prerequisites";
+    public override string StepTitle => "Step 2 of 7: Prerequisites";
 
     public Step2PrerequisitesControl()
     {
@@ -35,7 +35,7 @@ public sealed class Step2PrerequisitesControl : WizardStepControl
         var page = MakePage();
         page.Controls.Add(MakeHeading(StepTitle));
         page.Controls.Add(MakeHint(
-            "What this server already has. Anything missing is installed during Step 6 from the release's own " +
+            "What this server already has. Anything missing is installed during Step 7 from the release's own " +
             "GraniteScaffold\\Prerequisites folder, so the server doesn't need internet access."));
         page.Controls.Add(_list);
         page.Controls.Add(MakeRow(_btnCheck, _lblStatus));
@@ -45,7 +45,7 @@ public sealed class Step2PrerequisitesControl : WizardStepControl
         page.Controls.Add(_chkNet6);
         page.Controls.Add(MakeHint(
             "Installing the Hosting Bundle restarts IIS so it picks up the new module and PATH (Process App starts " +
-            "through \"dotnet\" and fails until IIS sees it). Windows may also ask for a server restart; Step 6 says so if it does."));
+            "through \"dotnet\" and fails until IIS sees it). Windows may also ask for a server restart; Step 7 says so if it does."));
         Controls.Add(page);
 
         _btnCheck.Click += async (_, _) => await RefreshAsync();
@@ -71,7 +71,7 @@ public sealed class Step2PrerequisitesControl : WizardStepControl
                 _list.Items.Add(item);
             }
             int missing = _status.Count(s => s.Required && !s.Installed);
-            ShowResult(_lblStatus, missing == 0 ? "Everything the core stack needs is already installed." : $"{missing} missing; installed during Step 6.",
+            ShowResult(_lblStatus, missing == 0 ? "Everything the core stack needs is already installed." : $"{missing} missing; installed during Step 7.",
                 missing == 0 ? Color.SeaGreen : Color.DarkOrange);
         }
         catch (Exception ex)

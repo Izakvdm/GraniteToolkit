@@ -106,6 +106,9 @@ Package versions are all in `Directory.Packages.props`. Module versions stay in 
 
 ## Changes in this version
 
+**0.3.5** (2026-10-27, build for Craig)
+- **Install Wizard 0.8.0: add-ons.** A new Add-ons step (all on by default) installs the Granite Scheduler (IIS site, 40093), label printing as ZPL (IIS site, 40092) or BarTender (Windows service for the chosen BarTender build, HTTP 40092), and Telemetry (Elasticsearch and the Jaeger collector and UI as Windows services, all on 127.0.0.1). Web Desktop, Process App and every app's telemetry are pointed at them. Process App now defaults to port 40086. The wizard has seven steps.
+
 **0.3.4** (2026-10-13, first build for the test team)
 - **NiFi Deploy 0.1.2:** the NiFi service restarts itself if the NiFi process exits unexpectedly (NSSM AppExit Restart, with a restart delay and throttle), instead of staying down until someone notices.
 

@@ -15,8 +15,8 @@ public sealed record AppSettingsResult(string Json, IReadOnlyList<string> Change
 /// </summary>
 /// <remarks>
 /// Only the keys below are touched; everything else (the ServiceStack
-/// licence, Telemetry, Logging, the label printing defaults) is carried
-/// over as shipped. The shipped files contain // comment lines (the
+/// licence, Telemetry's service names and excluded paths, Logging, the
+/// label templates and printer) is carried over as shipped. The shipped files contain // comment lines (the
 /// Business API's explains the date format pairing), which are dropped in
 /// the rewrite -- JSON has no comments, and System.Text.Json can skip them
 /// on read but not write them back. The installer keeps the untouched
@@ -97,6 +97,9 @@ public static class AppSettingsWriter
                 changes.Add("ConnectionStrings.ConnectionString");
                 changes.Add($"BusinessApiEndPoint = {apiUrl}");
                 changes.Add($"Company = {context.CompanyName}");
+                string paLabel = context.LabelPrintUrl;
+                root["LabelPrintingEndPoint"] = paLabel;
+                changes.Add($"LabelPrintingEndPoint = {(paLabel.Length == 0 ? "(no label printing)" : paLabel)}");
                 // V7.0 added DateTimeFormat to Process App (a .NET format
                 // string, like the Business API's). V6.0 doesn't have it, so
                 // it's only set when the shipped file has the key.
@@ -114,24 +117,65 @@ public static class AppSettingsWriter
                 string custodianUrl = context.IsEnabled(GraniteComponent.Custodian) ? context.UrlFor(GraniteComponent.Custodian) : string.Empty;
                 root["Business_API_Endpoint"] = apiUrl;
                 root["URL_Custodian"] = custodianUrl;
-                // Label printing and Integration are not part of the core
-                // stack. The shipped values ("http://:5000/") are malformed
-                // placeholders, so they're cleared rather than left pointing
-                // at nothing.
-                root["URL_LabelPrint"] = string.Empty;
+                // Label printing points at whichever build the Add-ons step
+                // installs (v0.8.0). Integration isn't installed by the
+                // wizard. The shipped values ("http://:5000/") are malformed
+                // placeholders, so anything not installed is cleared rather
+                // than left pointing at nothing.
+                string labelUrl = context.LabelPrintUrl;
+                root["URL_LabelPrint"] = labelUrl;
                 root["URL_Integration"] = string.Empty;
                 root["CompanyName"] = context.CompanyName;
                 root["DateTimeFormat"] = context.DateFormat;
                 changes.Add($"Business_API_Endpoint = {apiUrl}");
                 changes.Add($"URL_Custodian = {(custodianUrl.Length == 0 ? "(not installed)" : custodianUrl)}");
-                changes.Add("URL_LabelPrint and URL_Integration cleared (not in the core stack)");
+                changes.Add($"URL_LabelPrint = {(labelUrl.Length == 0 ? "(no label printing)" : labelUrl)}");
+                changes.Add("URL_Integration cleared (not installed by the wizard)");
                 changes.Add($"CompanyName = {context.CompanyName}");
                 changes.Add($"DateTimeFormat = {context.DateFormat}");
                 break;
             }
 
+            case GraniteComponent.Scheduler:
+            {
+                SetConnection(root, "GraniteConnection", AppConnection(context));
+                // Its own pages are same-origin; Web Desktop is the only
+                // other browser app that may call it. Never the shipped "*".
+                string[] origins = context.OriginsFor(GraniteComponent.WebDesktop, GraniteComponent.Scheduler);
+                root["AllowedOrigins"] = ToArray(origins);
+                changes.Add("ConnectionStrings.GraniteConnection");
+                changes.Add($"AllowedOrigins ({origins.Length})");
+                break;
+            }
+
+            case GraniteComponent.LabelPrinting:
+            {
+                SetConnection(root, "CONNECTION", AppConnection(context));
+                // Web Desktop and Process App send the print requests. The
+                // shipped "*" would let any web page on the network print.
+                string[] origins = context.OriginsFor(GraniteComponent.WebDesktop, GraniteComponent.ProcessApp);
+                root["AllowedOrigins"] = ToArray(origins);
+                // Ships as C:\Program Files (x86)\Granite WMS\Labels\, a
+                // folder nothing creates. Label files go under the install.
+                root["DefaultLabelPath"] = context.LabelFolder;
+                changes.Add("ConnectionStrings.CONNECTION");
+                changes.Add($"AllowedOrigins ({origins.Length})");
+                changes.Add($"DefaultLabelPath = {context.LabelFolder}");
+                break;
+            }
+
             default:
                 throw new NotSupportedException($"No appsettings rules for component {component.Key}.");
+        }
+
+        // Telemetry (v0.8.0): when the wizard installs the collector, every
+        // app that ships a Telemetry section reports to it, on the port
+        // chosen on the Add-ons step. Without it the section is kept exactly
+        // as shipped, as before.
+        if (context.InstallTelemetry && root["Telemetry"] is JsonObject telemetry && telemetry.ContainsKey("CollectorEndpoint"))
+        {
+            telemetry["CollectorEndpoint"] = context.CollectorEndpoint;
+            changes.Add($"Telemetry.CollectorEndpoint = {context.CollectorEndpoint}");
         }
 
         return new AppSettingsResult(root.ToJsonString(WriteOptions), changes);

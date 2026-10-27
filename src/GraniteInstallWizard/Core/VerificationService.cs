@@ -84,6 +84,31 @@ public sealed class VerificationService
             }
         }
 
+        // Add-ons that aren't IIS sites (v0.8.0). Any HTTP answer below 500
+        // means the service is up and listening.
+        var services = new List<(string Title, string Url)>();
+        if (c.InstallBarTender) services.Add(("Label Printing (BarTender)", $"http://localhost:{c.BarTenderPort}/"));
+        if (c.InstallTelemetry)
+        {
+            services.Add(("Elasticsearch", AddOnConfig.ElasticsearchUrl(c.ElasticsearchPort) + "/"));
+            services.Add(("Jaeger UI", $"http://127.0.0.1:{c.JaegerUiPort}/"));
+        }
+        foreach (var (title, url) in services)
+        {
+            var (code, error) = await ProbeAsync(http, title, url, token);
+            if (code is null || code >= 500)
+            {
+                Log(LogLevel.Error, $"{title}: {url} {(code is null ? $"did not respond ({error})" : $"returned HTTP {code}")}. Check the service in services.msc and its logs.");
+                lines.Add($"{title}: {(code is null ? "no response" : $"HTTP {code}")}");
+                failed = true;
+            }
+            else
+            {
+                Log(LogLevel.Success, $"{title}: {url} responded HTTP {code}.");
+                lines.Add($"{title}: HTTP {code}");
+            }
+        }
+
         // Custodian's own view of its process repository (GitHub). Every
         // request returns 200 even when GitHub refuses the token, so this is
         // the only place a dead token shows.

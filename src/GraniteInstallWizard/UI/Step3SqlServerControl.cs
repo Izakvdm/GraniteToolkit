@@ -79,7 +79,7 @@ public sealed class Step3SqlServerControl : WizardStepControl
     /// <summary>The app password that passed the existing-login check, if the login exists.</summary>
     private string? _appLoginVerifiedFor;
 
-    public override string StepTitle => "Step 3 of 6: SQL Server";
+    public override string StepTitle => "Step 3 of 7: SQL Server";
 
     public Step3SqlServerControl()
     {

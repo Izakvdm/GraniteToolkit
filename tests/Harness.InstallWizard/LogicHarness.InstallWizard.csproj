@@ -27,6 +27,7 @@
 
     <Compile Include="../../src/GraniteInstallWizard/Models/GraniteComponent.cs" Link="Models/GraniteComponent.cs" />
     <Compile Include="../../src/GraniteInstallWizard/Models/InstallContext.cs" Link="Models/InstallContext.cs" />
+    <Compile Include="../../src/GraniteInstallWizard/Models/AddOns.cs" Link="Models/AddOns.cs" />
 
     <Compile Include="../../src/GraniteInstallWizard/Core/GraniteSqlScriptParser.cs" Link="Core/GraniteSqlScriptParser.cs" />
     <Compile Include="../../src/GraniteInstallWizard/Core/DateFormatConverter.cs" Link="Core/DateFormatConverter.cs" />
@@ -43,12 +44,14 @@
     <Compile Include="../../src/GraniteInstallWizard/Core/CustodianToken.cs" Link="Core/CustodianToken.cs" />
     <Compile Include="../../src/GraniteInstallWizard/Core/ReportServerSetting.cs" Link="Core/ReportServerSetting.cs" />
     <Compile Include="../../src/GraniteInstallWizard/Core/PortPlanner.cs" Link="Core/PortPlanner.cs" />
+    <Compile Include="../../src/GraniteInstallWizard/Core/AddOnConfig.cs" Link="Core/AddOnConfig.cs" />
+    <Compile Include="../../src/GraniteInstallWizard/Core/AddOnConflictCheck.cs" Link="Core/AddOnConflictCheck.cs" />
     <!-- Linked for their pure Blockers/Warnings rules; nothing here opens a connection. -->
     <Compile Include="../../src/GraniteInstallWizard/Core/SqlServerInspector.cs" Link="Core/SqlServerInspector.cs" />
     <Compile Include="../../src/GraniteInstallWizard/Core/SqlConnectionFactory.cs" Link="Core/SqlConnectionFactory.cs" />
     <!-- Left out (need Windows, IIS, SQL Server or WinForms at run time):
          Core/ProcessRunner, SqlInstanceDiscovery, DatabaseInstaller, PrerequisiteService,
-         CertificateService, IisService, VerificationService,
+         CertificateService, IisService, VerificationService, AddOnInstaller,
          LocalAddressDiscovery, InstallRunner; all of UI/; MainForm; Program. -->
   </ItemGroup>
 

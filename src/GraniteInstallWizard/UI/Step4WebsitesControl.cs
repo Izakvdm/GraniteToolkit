@@ -11,7 +11,7 @@ public sealed class Step4WebsitesControl : WizardStepControl
     private readonly CheckBox _chkFirewall = new() { Text = "Open these ports in Windows Firewall (inbound TCP)", AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
     private readonly CheckBox _chkReplace = new()
     {
-        Text = "Replace existing IIS sites with these names (for reinstalling: the old site, app pool, SSL binding and firewall rule are removed; its folder is kept as .bak)",
+        Text = "Replace existing IIS sites with these names, and the add-on services (for reinstalling: the old site, app pool, SSL binding and firewall rule, or service, are removed; its folder is kept as .bak)",
         AutoSize = true,
         MaximumSize = new Size(660, 0),
         ForeColor = Color.DarkOrange,
@@ -31,7 +31,7 @@ public sealed class Step4WebsitesControl : WizardStepControl
     private bool _loading;
     private int _scanGeneration;
 
-    public override string StepTitle => "Step 4 of 6: Websites";
+    public override string StepTitle => "Step 5 of 7: Websites";
 
     public Step4WebsitesControl()
     {
@@ -44,7 +44,7 @@ public sealed class Step4WebsitesControl : WizardStepControl
         page.Controls.Add(MakeHint(
             "Web Desktop and Process App are configured to call the Business API at this address, so it must not change. " +
             "A fixed IP works for scanners on Wi-Fi without a DNS entry. If this server's IP comes from DHCP, use its name " +
-            "(or reserve the IP on the DHCP server). Step 5 puts the address on the HTTPS certificate. If it changes later, " +
+            "(or reserve the IP on the DHCP server). Step 6 puts the address on the HTTPS certificate. If it changes later, " +
             "use Change server address in the toolkit."));
 
         var grid = new TableLayoutPanel { AutoSize = true, ColumnCount = 4, Margin = new Padding(0, 8, 0, 0) };
@@ -53,10 +53,11 @@ public sealed class Step4WebsitesControl : WizardStepControl
         grid.Controls.Add(MakeFieldLabel("HTTPS port"), 2, 0);
         grid.Controls.Add(MakeFieldLabel("URL"), 3, 0);
         int row = 1;
-        foreach (var comp in GraniteComponent.CoreStack)
+        foreach (var comp in GraniteComponent.AllSites)
         {
             var chk = new CheckBox { Text = comp.Title, AutoSize = true, Margin = new Padding(0, 6, 12, 0) };
-            if (comp.Key == GraniteComponent.BusinessApi) chk.Enabled = false; // always installed
+            // Always installed, or decided on the Add-ons step.
+            if (comp.Key == GraniteComponent.BusinessApi || comp.IsAddOn) chk.Enabled = false;
             var name = new TextBox { Width = 220, Margin = new Padding(0, 3, 12, 3) };
             var port = new NumericUpDown { Minimum = 1, Maximum = 65535, Width = 90, Margin = new Padding(0, 3, 12, 3) };
             var url = new Label { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 6, 0, 0) };
@@ -70,7 +71,8 @@ public sealed class Step4WebsitesControl : WizardStepControl
             row++;
         }
         page.Controls.Add(grid);
-        page.Controls.Add(MakeHint("The Business API is always installed: Web Desktop, Process App and Custodian all depend on it."));
+        page.Controls.Add(MakeHint("The Business API is always installed: Web Desktop, Process App and Custodian all depend on it. " +
+            "Scheduler and Label Printing appear here when they're chosen on the Add-ons step."));
         page.Controls.Add(_chkAlongside);
         page.Controls.Add(MakeRow(_btnFindPorts));
         page.Controls.Add(_lblPorts);
@@ -102,7 +104,7 @@ public sealed class Step4WebsitesControl : WizardStepControl
 
         if (!on)
         {
-            foreach (var comp in GraniteComponent.CoreStack)
+            foreach (var comp in GraniteComponent.AllSites)
             {
                 _rows[comp.Key].Name.Text = comp.DefaultSiteName;
                 _rows[comp.Key].Port.Value = comp.DefaultPort;
@@ -114,10 +116,10 @@ public sealed class Step4WebsitesControl : WizardStepControl
         var scan = await ScanAsync();
         if (scan is null) return;
         string suffix = PortPlanner.SuggestNameSuffix(
-            GraniteComponent.CoreStack.Select(c => c.DefaultSiteName),
+            GraniteComponent.AllSites.Where(c => IsRowEnabled(c.Key)).Select(c => c.DefaultSiteName),
             scan.Sites.Select(s => s.Name),
             _context is null ? null : (_context.ReleaseSourcePath.Length > 0 ? _context.ReleaseSourcePath : _context.ReleaseFolder));
-        foreach (var comp in GraniteComponent.CoreStack)
+        foreach (var comp in GraniteComponent.AllSites)
             _rows[comp.Key].Name.Text = comp.DefaultSiteName + suffix;
         ApplySuggestedPorts(scan.Use);
         ShowStatus(scan.Use, suffix.Length == 0
@@ -161,7 +163,7 @@ public sealed class Step4WebsitesControl : WizardStepControl
 
     private void ApplySuggestedPorts(PortUse use)
     {
-        var wanted = GraniteComponent.CoreStack.Where(c => IsRowEnabled(c.Key)).Select(c => (c.Key, c.DefaultPort)).ToList();
+        var wanted = GraniteComponent.AllSites.Where(c => IsRowEnabled(c.Key)).Select(c => (c.Key, c.DefaultPort)).ToList();
         try
         {
             foreach (var (key, port) in PortPlanner.Suggest(wanted, use.IsFree))
@@ -176,7 +178,7 @@ public sealed class Step4WebsitesControl : WizardStepControl
 
     private void ShowStatus(PortUse use, string prefix)
     {
-        var problems = GraniteComponent.CoreStack.Where(c => IsRowEnabled(c.Key))
+        var problems = GraniteComponent.AllSites.Where(c => IsRowEnabled(c.Key))
             .Select(c => (c.Title, Port: (int)_rows[c.Key].Port.Value))
             .Select(x => (x.Title, x.Port, Why: use.WhyTaken(x.Port)))
             .Where(x => x.Why is not null)
@@ -238,9 +240,13 @@ public sealed class Step4WebsitesControl : WizardStepControl
         foreach (var (key, r) in _rows)
         {
             var s = context.Sites[key];
-            r.Enabled.Checked = s.Enabled || key == GraniteComponent.BusinessApi;
+            bool addOn = GraniteComponent.Get(key).IsAddOn;
+            r.Enabled.Checked = addOn ? context.IsEnabled(key) : s.Enabled || key == GraniteComponent.BusinessApi;
             r.Name.Text = s.SiteName;
             r.Port.Value = Math.Clamp(s.Port, 1, 65535);
+            // Add-on rows only show when the Add-ons step chose them.
+            if (addOn)
+                foreach (Control control in new Control[] { r.Enabled, r.Name, r.Port, r.Url }) control.Visible = r.Enabled.Checked;
         }
         _chkFirewall.Checked = context.OpenFirewall;
         _chkReplace.Checked = context.ReplaceExistingSites;
@@ -285,10 +291,15 @@ public sealed class Step4WebsitesControl : WizardStepControl
         if (enabled.Select(r => r.Value.Name.Text.Trim().ToLowerInvariant()).Distinct().Count() != enabled.Count) { error = "Each site needs its own name."; return false; }
         if (enabled.Select(r => r.Value.Port.Value).Distinct().Count() != enabled.Count) { error = "Each site needs its own port."; return false; }
         if (enabled.Any(r => r.Value.Name.Text.IndexOfAny(new[] { '/', '\\', '"', ':' }) >= 0)) { error = "Site names can't contain / \\ \" or :."; return false; }
+        if (context.InstallBarTender && enabled.Any(r => r.Value.Port.Value == context.BarTenderPort))
+        {
+            error = $"Port {context.BarTenderPort} is the BarTender label printing service's port (Add-ons step). Give the site another port.";
+            return false;
+        }
         if (_chkReplace.Checked && !context.ReplaceExistingSites)
         {
             var answer = MessageBox.Show(this,
-                "Any existing IIS site with one of these names will be removed during the install, together with its app pool, SSL binding and firewall rule, and recreated. Its files are kept (the folder is renamed to .bak).\n\nContinue with this setting?",
+                "Any existing IIS site with one of these names will be removed during the install, together with its app pool, SSL binding and firewall rule, and recreated. So will the BarTender and Telemetry services, if chosen on the Add-ons step. Files are kept (the folders are renamed to .bak).\n\nContinue with this setting?",
                 "Replace existing IIS sites", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (answer != DialogResult.Yes) { error = "Untick \"Replace existing IIS sites\" or choose other site names."; return false; }
         }

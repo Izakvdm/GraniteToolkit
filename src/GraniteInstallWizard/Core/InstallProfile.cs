@@ -39,6 +39,18 @@ public sealed class InstallProfile
     // DropExistingDatabase deliberately not saved: a profile replayed on
     // the next server must never carry "drop the database" with it.
 
+    // Add-ons (v0.8.0). Nullable so a profile saved by an older wizard,
+    // which has none of these, leaves the defaults alone instead of turning
+    // everything off. The Scheduler's on/off is its entry in Sites.
+    public LabelPrintingProvider? LabelPrinting { get; set; }
+    public string? BarTenderVersion { get; set; }
+    public int? BarTenderPort { get; set; }
+    public bool? InstallTelemetry { get; set; }
+    public string? ElasticsearchMemory { get; set; }
+    public int? ElasticsearchPort { get; set; }
+    public int? CollectorPort { get; set; }
+    public int? JaegerUiPort { get; set; }
+
     public string PublicHost { get; set; } = string.Empty;
     public Dictionary<string, SiteSettings> Sites { get; set; } = new();
     public bool OpenFirewall { get; set; }
@@ -77,6 +89,14 @@ public sealed class InstallProfile
         AppLogin = c.AppLogin,
         ApplyHotfix = c.ApplyHotfix,
         DatabaseHotfixChoice = c.DatabaseHotfixChoice,
+        LabelPrinting = c.LabelPrinting,
+        BarTenderVersion = c.BarTenderVersion,
+        BarTenderPort = c.BarTenderPort,
+        InstallTelemetry = c.InstallTelemetry,
+        ElasticsearchMemory = c.ElasticsearchMemory,
+        ElasticsearchPort = c.ElasticsearchPort,
+        CollectorPort = c.CollectorPort,
+        JaegerUiPort = c.JaegerUiPort,
         PublicHost = c.PublicHost,
         Sites = c.Sites.ToDictionary(kv => kv.Key, kv => new SiteSettings { Enabled = kv.Value.Enabled, SiteName = kv.Value.SiteName, Port = kv.Value.Port }),
         OpenFirewall = c.OpenFirewall,
@@ -111,6 +131,14 @@ public sealed class InstallProfile
         c.ResetExistingAppLoginPassword = false;
         c.ReplaceExistingSites = false;
         c.InstallAlongside = InstallAlongside;
+        if (LabelPrinting is { } provider) c.LabelPrinting = provider;
+        if (BarTenderVersion is not null) c.BarTenderVersion = BarTenderVersion;
+        if (BarTenderPort is { } btPort) c.BarTenderPort = btPort;
+        if (InstallTelemetry is { } telemetry) c.InstallTelemetry = telemetry;
+        if (!string.IsNullOrWhiteSpace(ElasticsearchMemory)) c.ElasticsearchMemory = ElasticsearchMemory;
+        if (ElasticsearchPort is { } esPort) c.ElasticsearchPort = esPort;
+        if (CollectorPort is { } colPort) c.CollectorPort = colPort;
+        if (JaegerUiPort is { } uiPort) c.JaegerUiPort = uiPort;
         c.PublicHost = PublicHost;
         foreach (var (key, s) in Sites)
         {

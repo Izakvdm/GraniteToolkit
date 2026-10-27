@@ -175,18 +175,24 @@ public sealed class IisService
         if (removedAny) await Task.Delay(TimeSpan.FromSeconds(3), token);
     }
 
+    /// <summary>
+    /// Inbound rules for every IIS site and, since v0.8.0, the BarTender
+    /// service's port. Telemetry gets none: it listens on 127.0.0.1 only.
+    /// </summary>
     public async Task OpenFirewallAsync(InstallContext c, CancellationToken token)
     {
-        foreach (var comp in c.EnabledComponents)
+        var openings = c.EnabledComponents.Select(comp => (comp.Title, c.Sites[comp.Key].Port)).ToList();
+        if (c.InstallBarTender) openings.Add((AddOnInstaller.BarTenderTitle, c.BarTenderPort));
+
+        foreach (var (title, port) in openings)
         {
-            var s = c.Sites[comp.Key];
-            string rule = IisCommands.FirewallRuleName(comp.Title, s.Port);
-            if (c.DryRun) { Log(LogLevel.DryRun, $"Would open inbound TCP {s.Port} ({rule})"); continue; }
+            string rule = IisCommands.FirewallRuleName(title, port);
+            if (c.DryRun) { Log(LogLevel.DryRun, $"Would open inbound TCP {port} ({rule})"); continue; }
 
             var show = await ProcessRunner.RunAsync("netsh.exe", IisCommands.ShowFirewallRule(rule), TimeSpan.FromMinutes(1), token);
             if (show.ExitCode == 0) { Log(LogLevel.Info, $"Firewall rule already exists: {rule}"); continue; }
-            await RunAsync("netsh.exe", IisCommands.AddFirewallRule(rule, s.Port), token);
-            Log(LogLevel.Success, $"Opened inbound TCP {s.Port} ({rule}).");
+            await RunAsync("netsh.exe", IisCommands.AddFirewallRule(rule, port), token);
+            Log(LogLevel.Success, $"Opened inbound TCP {port} ({rule}).");
         }
     }
 }

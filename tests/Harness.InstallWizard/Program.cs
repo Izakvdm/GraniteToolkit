@@ -145,7 +145,7 @@ Check(apiConn.MaxPoolSize == 25 && apiConn.MinPoolSize == 5, "Business API: ship
 Check(apiConn.TrustServerCertificate, "Business API: TrustServerCertificate on");
 Check(!ConnStr(api, "CONNECTION").Contains("Trust Server Certificate"), "Business API: classic TrustServerCertificate keyword (System.Data.SqlClient accepts it)");
 var apiOrigins = api["AllowedOrigins"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
-Check(apiOrigins.Contains("https://192.168.1.50:40099") && apiOrigins.Contains("https://srv01:40099") && apiOrigins.Contains("https://localhost:40080"), $"Business API: CORS covers Web Desktop and Process App by IP, name and localhost ({apiOrigins.Count} origins)");
+Check(apiOrigins.Contains("https://192.168.1.50:40099") && apiOrigins.Contains("https://srv01:40099") && apiOrigins.Contains("https://localhost:40086"), $"Business API: CORS covers Web Desktop and Process App by IP, name and localhost ({apiOrigins.Count} origins)");
 Check(api["DateTimeFormat"]!.GetValue<string>() == "dd'/'MM'/'yyyy", "Business API: DateTimeFormat dd'/'MM'/'yyyy");
 Check(apiResult.Json.Contains("dd'/'MM'/'yyyy"), "Business API: apostrophes written literally, not \\u0027");
 Check(api["servicestack"]?["license"]?.GetValue<string>().Length > 50, "Business API: ServiceStack licence carried over");
@@ -171,7 +171,7 @@ Check(paHasDate ? pa["DateTimeFormat"]!.GetValue<string>() == "dd'/'MM'/'yyyy" :
 var wd = Rewrite(GraniteComponent.WebDesktop, out _);
 Check(wd["Business_API_Endpoint"]!.GetValue<string>() == "https://192.168.1.50:40081/", "Web Desktop: Business_API_Endpoint");
 Check(wd["URL_Custodian"]!.GetValue<string>() == "https://192.168.1.50:40082/", "Web Desktop: URL_Custodian");
-Check(wd["URL_LabelPrint"]!.GetValue<string>() == "" && wd["URL_Integration"]!.GetValue<string>() == "", "Web Desktop: malformed label/integration placeholders cleared");
+Check(wd["URL_LabelPrint"]!.GetValue<string>() == "https://192.168.1.50:40092/" && wd["URL_Integration"]!.GetValue<string>() == "", "Web Desktop: URL_LabelPrint points at the ZPL site (the default add-on), Integration placeholder cleared");
 Check(wd["DateTimeFormat"]!.GetValue<string>() == "DD/MM/YYYY", "Web Desktop: DateTimeFormat DD/MM/YYYY");
 
 ctx.Sites[GraniteComponent.Custodian].Enabled = false;
@@ -245,7 +245,7 @@ Check(!json.Contains("DropExistingDatabase"), "profile never carries \"drop the 
 Check(json.Contains("\"SqlAuth\": \"Windows\""), "enums saved by name");
 var restored = new InstallContext();
 InstallProfile.FromJson(json).ApplyTo(restored);
-Check(restored.SqlServer == ctx.SqlServer && restored.Sites[GraniteComponent.ProcessApp].Port == 40080 && restored.CertIpAddresses.SequenceEqual(ctx.CertIpAddresses), "profile round-trips");
+Check(restored.SqlServer == ctx.SqlServer && restored.Sites[GraniteComponent.ProcessApp].Port == 40086 && restored.CertIpAddresses.SequenceEqual(ctx.CertIpAddresses), "profile round-trips");
 Check(restored.AppPassword == string.Empty && !restored.DropExistingDatabase, "loading a profile leaves passwords blank and drop off");
 Check(ctx.AllHostNames().SequenceEqual(new[] { "192.168.1.50", "srv01.acme.local", "SRV01", "localhost" }), "host names: Step 4 address first, then certificate names, localhost once");
 Check(ReleaseFolderCheck.Problems(Path.GetTempPath()).Count == 1, "a folder that isn't a release is rejected with one clear message");
@@ -442,15 +442,16 @@ File.WriteAllText(Path.Combine(packed, "GraniteDatabase", "7.2 Upgrade.sql"), "S
 Check(ReleaseFolderCheck.Problems(packed).Count == 1 && ReleaseSource.IsPackedRelease(packed), "packed folder: not a release as it stands, but recognised as a packed one");
 Check(ReleaseSource.FindPackedReleaseRoot(Path.Combine(v7Work, "src")) == packed, "packed folder one level down is found");
 foreach (var (name, needed) in new[] { ("GraniteBusinessApi.zip", true), ("GraniteBusinessAPI.zip", true), ("GraniteWebDesktop.zip", true), ("GraniteScaffold.zip", true),
-                                      ("GraniteDatabase.zip", true), ("ProcessApp.zip", true), ("Business Api.zip", true), ("GraniteTelemetry.zip", false),
-                                      ("GraniteScheduler.zip", false), ("Accpac.zip", false), ("GraniteSQLCLR.zip", false), ("agroserve-intacct-config.zip", false) })
+                                      ("GraniteDatabase.zip", true), ("ProcessApp.zip", true), ("Business Api.zip", true), ("GraniteTelemetry.zip", true),
+                                      ("GraniteScheduler.zip", true), ("GraniteLabelPrintingZPL.zip", true), ("GraniteLabelPrintingBartender.zip", true),
+                                      ("GraniteIntegration.zip", false), ("Accpac.zip", false), ("GraniteSQLCLR.zip", false), ("agroserve-intacct-config.zip", false) })
     Check(ReleaseLayout.IsNeededInnerZip(name) == needed, $"inner zip {name}: {(needed ? "unpacked" : "left alone")}");
 
 string v7Out = Path.Combine(v7Work, "Releases");
 string fromFolder = ReleaseSource.PreparePackedFolder(packed, v7Out, null, CancellationToken.None);
 Check(ReleaseFolderCheck.Problems(fromFolder).Count == 0, "packed folder: unpacked copy is a complete release");
 Check(File.Exists(Path.Combine(packed, "GraniteBusinessApi.zip")) && !Directory.Exists(Path.Combine(packed, "GraniteBusinessApi")), "packed folder: the user's own folder is left untouched");
-Check(!Directory.Exists(Path.Combine(fromFolder, "GraniteTelemetry")) && !File.Exists(Path.Combine(fromFolder, "GraniteTelemetry.zip")), "packed folder: Telemetry neither copied nor unpacked");
+Check(File.Exists(Path.Combine(fromFolder, "GraniteTelemetry", "big.bin")) && !File.Exists(Path.Combine(fromFolder, "GraniteTelemetry.zip")), "packed folder: Telemetry unpacked (an add-on since v0.8.0), its zip not copied");
 Check(!Directory.Exists(Path.Combine(fromFolder, "GraniteDatabase", "Accpac")), "packed folder: ERP database packs left alone");
 Check(File.Exists(Path.Combine(fromFolder, "Hotfix", "ProcessApp", "Granite.Process.App.dll")), "packed folder: Hotfix\\ProcessApp.zip unpacked to Hotfix\\ProcessApp");
 Check(ReleaseSource.PreparePackedFolder(packed, v7Out, null, CancellationToken.None) == fromFolder, "packed folder: unchanged folder reuses the earlier unpack");
@@ -468,7 +469,7 @@ var v7pcts = new List<int>();
 string fromZip = ReleaseSource.ExtractZip(packedZip, v7Out, new SyncProgress(v7pcts.Add), CancellationToken.None);
 Check(ReleaseFolderCheck.Problems(fromZip).Count == 0, "packed zip: extracted and unpacked to a complete release");
 Check(!Directory.GetFiles(fromZip, "*.zip", SearchOption.AllDirectories).Any(f => ReleaseLayout.IsNeededInnerZip(Path.GetFileName(f))), "packed zip: needed inner zips removed after unpacking");
-Check(!File.Exists(Path.Combine(fromZip, "GraniteTelemetry.zip")), "packed zip: Telemetry never written out");
+Check(Directory.Exists(Path.Combine(fromZip, "GraniteTelemetry")) && !File.Exists(Path.Combine(fromZip, "GraniteTelemetry.zip")), "packed zip: Telemetry unpacked, its zip removed");
 Check(v7pcts.Count > 0 && v7pcts[^1] == 100 && v7pcts.SequenceEqual(v7pcts.OrderBy(x => x)), "packed zip: progress climbs to 100% without going backwards");
 
 // V6.0 layout still resolves the same way.
@@ -549,8 +550,8 @@ Check(GraniteComponent.CoreStack.All(c => alP0[c.Key] == c.DefaultPort), "empty 
 // V6 on the defaults (Ultra's sites from section 10): the whole block moves up by 100.
 var alOnUltra = new PortUse(ultra, ultra.SelectMany(s => s.Bindings).Select(b => b.Port), Array.Empty<PortRange>());
 var alP1 = PortPlanner.Suggest(alDefaults, alOnUltra.IsFree);
-Check(alP1[GraniteComponent.WebDesktop] == 40199 && alP1[GraniteComponent.BusinessApi] == 40181 && alP1[GraniteComponent.Custodian] == 40182 && alP1[GraniteComponent.ProcessApp] == 40180,
-    $"V6 on the defaults: V7 gets 40199/40181/40182/40180 ({string.Join("/", alP1.Values)})");
+Check(alP1[GraniteComponent.WebDesktop] == 40199 && alP1[GraniteComponent.BusinessApi] == 40181 && alP1[GraniteComponent.Custodian] == 40182 && alP1[GraniteComponent.ProcessApp] == 40186,
+    $"V6 on the defaults: V7 gets 40199/40181/40182/40186 ({string.Join("/", alP1.Values)})");
 Check(alOnUltra.WhyTaken(40099)!.Contains("Granite WebDesktop"), "a taken port names the IIS site holding it");
 
 // One port of the +100 block taken by another program: the next whole block (+200) is used.
@@ -595,6 +596,178 @@ var alActx = new InstallContext { InstallAlongside = true, ReplaceExistingSites 
 var alAback = new InstallContext();
 InstallProfile.FromJson(InstallProfile.From(alActx, "test").ToJson()).ApplyTo(alAback);
 Check(alAback.InstallAlongside && !alAback.ReplaceExistingSites, "profile keeps \"install alongside\", never \"replace\"");
+
+Console.WriteLine();
+Console.WriteLine("=== 15. Add-ons: Scheduler, label printing (ZPL / BarTender), Telemetry (v0.8.0) ===");
+Check(GraniteComponent.Get(GraniteComponent.WebDesktop).DefaultPort == 40099 && GraniteComponent.Get(GraniteComponent.ProcessApp).DefaultPort == 40086,
+      "default ports: Web Desktop 40099, Process App 40086");
+Check(GraniteComponent.Get(GraniteComponent.LabelPrinting).DefaultPort == 40092 && GraniteComponent.Get(GraniteComponent.Scheduler).DefaultPort == 40093,
+      "default ports: Label Printing 40092 (the release's BarTender endpoint), Scheduler 40093");
+Check(GraniteComponent.AllSites.Select(c => c.DefaultPort).Distinct().Count() == GraniteComponent.AllSites.Count, "every site has its own default port");
+var aoDefaults = new InstallContext();
+Check(aoDefaults.InstallScheduler && aoDefaults.LabelPrinting == LabelPrintingProvider.Zpl && aoDefaults.InstallTelemetry, "everything on by default (Scheduler, ZPL label printing, Telemetry)");
+Check(aoDefaults.EnabledComponents.Select(c => c.Key).SequenceEqual(GraniteComponent.AllSites.Select(c => c.Key)), "default install: six IIS sites, core stack first");
+
+// The add-on apps' own config, rewritten against the real shipped files.
+string? schedPath = File.Exists(ReleaseLayout.Resolve(release, "GraniteScheduler", "appsettings.json")) ? ReleaseLayout.Resolve(release, "GraniteScheduler", "appsettings.json") : null;
+string? zplPath = File.Exists(ReleaseLayout.Resolve(release, "GraniteLabelPrintingZPL", "appsettings.json")) ? ReleaseLayout.Resolve(release, "GraniteLabelPrintingZPL", "appsettings.json") : null;
+if (schedPath is not null)
+{
+    var sch = Rewrite(GraniteComponent.Scheduler, out _);
+    Check(new SqlClientBuilder(ConnStr(sch, "GraniteConnection")).InitialCatalog == "GraniteLive" && new SqlClientBuilder(ConnStr(sch, "GraniteConnection")).Password == "p@ss;w\"rd",
+          "Scheduler: GraniteConnection points at this database and login");
+    var schOrigins = sch["AllowedOrigins"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+    Check(!schOrigins.Contains("*") && schOrigins.Contains("https://localhost:40099") && schOrigins.Contains("https://192.168.1.50:40093"), "Scheduler: CORS is Web Desktop and itself, never the shipped \"*\"");
+    Check(sch["Coravel"]?["Queue"] is not null && sch["Telemetry"]?["ServiceName"]?.GetValue<string>() == "scheduler", "Scheduler: Coravel and Telemetry sections carried over");
+}
+else Console.WriteLine("  (no GraniteScheduler in this release, skipped)");
+if (zplPath is not null)
+{
+    var zpl = Rewrite(GraniteComponent.LabelPrinting, out _);
+    Check(new SqlClientBuilder(ConnStr(zpl, "CONNECTION")).InitialCatalog == "GraniteLive", "Label Printing (ZPL): CONNECTION points at this database");
+    var zplOrigins = zpl["AllowedOrigins"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+    Check(!zplOrigins.Contains("*") && zplOrigins.All(o => o.EndsWith(":40099") || o.EndsWith(":40086")) && zplOrigins.Contains("https://srv01:40086"),
+          "Label Printing (ZPL): CORS is Web Desktop and Process App only, never \"*\"");
+    Check(zpl["DefaultLabelPath"]!.GetValue<string>() == ctx.LabelFolder && ctx.LabelFolder.EndsWith(Path.DirectorySeparatorChar), $"Label Printing (ZPL): DefaultLabelPath = {ctx.LabelFolder}");
+    Check(zpl["DefaultTrackingEntityLabel"]?["LabelName"]?.GetValue<string>() == "TrackingEntity.zpl" && zpl.ContainsKey("PrinterName"), "Label Printing (ZPL): label templates and printer kept as shipped");
+}
+else Console.WriteLine("  (no GraniteLabelPrintingZPL in this release, skipped)");
+
+var paZ = Rewrite(GraniteComponent.ProcessApp, out _);
+Check(paZ["LabelPrintingEndPoint"]!.GetValue<string>() == "https://192.168.1.50:40092/", "Process App: LabelPrintingEndPoint = the ZPL site");
+
+ctx.LabelPrinting = LabelPrintingProvider.BarTender;
+Check(!ctx.IsEnabled(GraniteComponent.LabelPrinting) && !ctx.EnabledComponents.Any(c => c.Key == GraniteComponent.LabelPrinting), "BarTender: no Label Printing IIS site");
+Check(Rewrite(GraniteComponent.WebDesktop, out _)["URL_LabelPrint"]!.GetValue<string>() == "http://192.168.1.50:40092/", "BarTender: URL_LabelPrint is the service over HTTP");
+ctx.LabelPrinting = LabelPrintingProvider.None;
+Check(Rewrite(GraniteComponent.WebDesktop, out _)["URL_LabelPrint"]!.GetValue<string>() == "" && Rewrite(GraniteComponent.ProcessApp, out _)["LabelPrintingEndPoint"]!.GetValue<string>() == "",
+      "no label printing: URL_LabelPrint and LabelPrintingEndPoint empty");
+ctx.LabelPrinting = LabelPrintingProvider.Zpl;
+
+ctx.CollectorPort = 4400;
+var keysWithTelemetry = new[] { GraniteComponent.BusinessApi, GraniteComponent.Custodian, GraniteComponent.ProcessApp }
+    .Concat(schedPath is null ? Array.Empty<string>() : new[] { GraniteComponent.Scheduler })
+    .Concat(zplPath is null ? Array.Empty<string>() : new[] { GraniteComponent.LabelPrinting });
+Check(keysWithTelemetry.All(k => Rewrite(k, out _)["Telemetry"]?["CollectorEndpoint"]?.GetValue<string>() == "http://localhost:4400"), "Telemetry on: every app reports to the chosen collector port on localhost");
+ctx.InstallTelemetry = false;
+Check(Rewrite(GraniteComponent.BusinessApi, out _)["Telemetry"]?["CollectorEndpoint"]?.GetValue<string>() == "http://localhost:4317", "Telemetry off: the shipped CollectorEndpoint is kept");
+ctx.InstallTelemetry = true;
+ctx.CollectorPort = AddOnServices.CollectorDefaultPort;
+
+// BarTender builds and config.
+var btVersions = AddOnServices.BarTenderVersions(release);
+Console.WriteLine($"  BarTender builds: {string.Join(", ", btVersions)}");
+Check(AddOnServices.VersionSortKey("BT2019R10").CompareTo(AddOnServices.VersionSortKey("BT2019R6")) > 0 && AddOnServices.VersionSortKey("BT2020").CompareTo(AddOnServices.VersionSortKey("BT2019R10")) > 0,
+      "BarTender versions sort by year then release number (BT2019R6 < BT2019R10 < BT2020)");
+if (btVersions.Count > 0)
+{
+    Check(ctx.EffectiveBarTenderVersion == btVersions[^1], $"BarTender: newest build by default ({btVersions[^1]})");
+    string btConfigPath = Path.Combine(ctx.BarTenderReleasePath, AddOnServices.BarTenderExe + ".config");
+    string btShipped = File.ReadAllText(btConfigPath);
+    var btResult = AddOnConfig.ApplyBarTenderConfig(btShipped, ctx);
+    var btDoc = System.Xml.Linq.XDocument.Parse(btResult.Json);
+    string? btConn = btDoc.Root!.Element("connectionStrings")!.Elements("add").First(e => (string?)e.Attribute("name") == "CONNECTION").Attribute("connectionString")?.Value;
+    var btBuilder = new SqlClientBuilder(btConn);
+    Check(btBuilder.Password == "p@ss;w\"rd" && btBuilder.DataSource == @"SRV01\SQL2022" && btBuilder.InitialCatalog == "GraniteLive", "BarTender config: connection string (password with ; and \" survives the XML attribute)");
+    string? Setting(string key) => btDoc.Root!.Element("appSettings")!.Elements("add").FirstOrDefault(e => (string?)e.Attribute("key") == key)?.Attribute("value")?.Value;
+    Check(Setting("EndPoint") == "http://+:40092/", "BarTender config: listens on every address, port 40092");
+    Check(Setting("DefaultLabelPath") == ctx.LabelFolder && Setting("DefaultTrackingEntityLabel") == "TrackingEntity.btw", "BarTender config: label folder set, label names kept");
+    Check(btResult.Json.StartsWith("<?xml version=\"1.0\" encoding=\"utf-8\"?>"), "BarTender config: declared UTF-8 (it's saved as UTF-8)");
+    int Redirects(string xml) => System.Text.RegularExpressions.Regex.Matches(xml, "<bindingRedirect").Count;
+    Check(Redirects(btResult.Json) == Redirects(btShipped) && Redirects(btShipped) > 0, $"BarTender config: all {Redirects(btShipped)} binding redirects kept");
+    Check(!btResult.Json.Contains("w1sd0m"), "BarTender config: the release's sample password is gone");
+}
+else Console.WriteLine("  (no BarTender builds in this release, skipped)");
+Check(AddOnConfig.ScCreate(AddOnServices.BarTenderServiceName, @"C:\Program Files\GraniteWMS\GraniteLabelPrintingBartender\Granite.LabelPrinting.exe", "x")
+        .SequenceEqual(new[] { "create", "Granite Label Printing Service", "binPath=", "\"C:\\Program Files\\GraniteWMS\\GraniteLabelPrintingBartender\\Granite.LabelPrinting.exe\"", "start=", "delayed-auto", "DisplayName=", "x" }),
+      "sc create: option= and value as separate arguments, the path quoted inside binPath");
+
+// Telemetry config.
+string esYmlPath = Path.Combine(ctx.TelemetryReleasePath, "Elasticsearch", "config", "elasticsearch.yml");
+if (File.Exists(esYmlPath))
+{
+    string esShipped = File.ReadAllText(esYmlPath);
+    string esYml = AddOnConfig.ApplyElasticsearchYml(esShipped, 9201);
+    var live = esYml.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => !l.TrimStart().StartsWith('#') && l.Trim().Length > 0).ToList();
+    Check(live.Count(l => l.StartsWith("http.port:")) == 1 && live.Contains("http.port: 9201"), "elasticsearch.yml: one http.port line, the chosen port");
+    Check(live.Contains("network.host: 127.0.0.1"), "elasticsearch.yml: bound to 127.0.0.1 (security is off in the shipped config)");
+    Check(esYml.Contains("#http.port: 9200") && esShipped.Split('\n').Length + 2 == esYml.Split('\n').Length, "elasticsearch.yml: comments kept, two lines added");
+    Check(AddOnConfig.ApplyElasticsearchYml(esYml, 9202).Split('\n').Length == esYml.Split('\n').Length && AddOnConfig.ApplyElasticsearchYml(esYml, 9202).Contains("http.port: 9202"),
+          "elasticsearch.yml: applying again updates in place (safe on reinstall)");
+    Check(esYml.Contains("\r\n") == esShipped.Contains("\r\n"), "elasticsearch.yml: line endings kept");
+    string installPs1 = File.ReadAllText(Path.Combine(ctx.TelemetryReleasePath, "install.ps1"));
+    Check(installPs1.Contains("granite-elasticsearch-x64") && installPs1.Contains("granite-jaeger-collector") && installPs1.Contains("granite-jaeger-ui"),
+          "service names match the release's install.ps1");
+}
+else Console.WriteLine("  (no GraniteTelemetry in this release, skipped)");
+Check(AddOnConfig.MemoryOptions("2g") == "-Xms2g\r\n-Xmx2g\r\n", "memory.options: -Xms and -Xmx the same");
+foreach (var (heap, ok) in new[] { ("1g", true), ("512m", true), ("256m", true), ("31g", true), ("100m", false), ("32g", false), ("1 g", false), ("1gb", false), ("", false) })
+    Check(AddOnServices.IsValidHeap(heap) == ok, $"heap \"{heap}\" {(ok ? "accepted" : "refused")}");
+var hostPorts = AddOnConfig.CollectorArguments(ctx).Concat(AddOnConfig.QueryArguments(ctx)).Where(a => a.Contains("host-port=")).ToList();
+Check(hostPorts.Count == 8 && hostPorts.All(a => a.Split('=')[1].StartsWith("127.0.0.1:")), "Jaeger: all 8 listeners (OTLP gRPC/HTTP, legacy gRPC/HTTP, collector admin, UI, query gRPC, query admin) on 127.0.0.1");
+Check(AddOnConfig.CollectorArguments(ctx).Contains("--collector.otlp.grpc.host-port=127.0.0.1:4317") && AddOnConfig.QueryArguments(ctx).Contains("--query.http-server.host-port=127.0.0.1:16686"),
+      "Jaeger: OTLP on 4317 and the UI on 16686 by default");
+Check(AddOnConfig.CollectorArguments(ctx).Contains("--es.server-urls=http://127.0.0.1:9200"), "Jaeger: talks to Elasticsearch on loopback");
+var nssmCalls = AddOnConfig.NssmInstall("svc", "Svc", "desc", @"C:\T\Jaeger\jaeger-collector.exe", new[] { "--a=1" }, @"C:\T\Jaeger", "jaeger-collector");
+Check(nssmCalls[0].SequenceEqual(new[] { "install", "svc", @"C:\T\Jaeger\jaeger-collector.exe", "--a=1" }), "nssm install: service, program, then its arguments");
+Check(nssmCalls.Any(c => c.SequenceEqual(new[] { "set", "svc", "DependOnService", AddOnServices.ElasticsearchService }))
+      && nssmCalls.Any(c => c.SequenceEqual(new[] { "set", "svc", "AppEnvironmentExtra", "SPAN_STORAGE_TYPE=elasticsearch" }))
+      && nssmCalls.Any(c => c[2] == "AppRotateFiles"), "nssm: depends on Elasticsearch, Elasticsearch storage, rotated logs");
+Check(AddOnConfig.RolloverAlreadyDone("... resource_already_exists_exception ...") && !AddOnConfig.RolloverAlreadyDone("connection refused"), "rollover init: \"already exists\" is fine, anything else isn't");
+
+// Pre-flight rules for the add-on services.
+var noServices = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+var noPorts = new HashSet<int>();
+var aoCtx = new InstallContext { ReleaseFolder = release, PublicHost = "192.168.1.50" };
+bool releaseHasAll = schedPath is not null && zplPath is not null && File.Exists(esYmlPath);
+var aoClean = AddOnConflictCheck.Evaluate(noServices, noPorts, aoCtx);
+if (releaseHasAll) Check(aoClean.Errors.Count == 0 && aoClean.Warnings.Count == 0, $"add-ons on a clean server: nothing blocks ({string.Join(" | ", aoClean.Errors)})");
+var telemetryHere = new HashSet<string>(AddOnServices.TelemetryServices, StringComparer.OrdinalIgnoreCase);
+var esListening = new HashSet<int> { 9200, 4317, 16686 };
+var aoExists = AddOnConflictCheck.Evaluate(telemetryHere, esListening, aoCtx);
+Check(aoExists.Errors.Any(e => e.Contains("granite-elasticsearch-x64") && e.Contains("Replace")), "Telemetry services already there: blocks, and says to tick Replace");
+aoCtx.ReplaceExistingSites = true;
+var aoReplace = AddOnConflictCheck.Evaluate(telemetryHere, esListening, aoCtx);
+Check(!aoReplace.Errors.Any(e => e.Contains("Telemetry") || e.Contains("9200") || e.Contains("4317")) && aoReplace.Warnings.Any(w => w.Contains("Telemetry")),
+      "Telemetry services with Replace ticked: a warning, and their own ports don't count as taken");
+aoCtx.ReplaceExistingSites = false;
+aoCtx.InstallAlongside = true;
+Check(AddOnConflictCheck.Evaluate(telemetryHere, esListening, aoCtx).Errors.Any(e => e.Contains("Untick Telemetry")), "alongside, Telemetry already there: says to untick it (one per server)");
+aoCtx.InstallAlongside = false;
+Check(AddOnConflictCheck.Evaluate(noServices, new HashSet<int> { 9200 }, aoCtx).Errors.Any(e => e.Contains("9200") && e.Contains("another program")), "Elasticsearch port in use by something else: blocks");
+aoCtx.ElasticsearchMemory = "lots";
+Check(AddOnConflictCheck.Evaluate(noServices, noPorts, aoCtx).Errors.Any(e => e.Contains("memory")), "bad Elasticsearch memory: blocks");
+aoCtx.ElasticsearchMemory = "1g";
+aoCtx.JaegerUiPort = 9200;
+Check(AddOnConflictCheck.Evaluate(noServices, noPorts, aoCtx).Errors.Any(e => e.Contains("both")), "two Telemetry listeners on one port: blocks");
+aoCtx.JaegerUiPort = 16686;
+aoCtx.LabelPrinting = LabelPrintingProvider.BarTender;
+aoCtx.BarTenderPort = 40099;
+Check(AddOnConflictCheck.Evaluate(noServices, noPorts, aoCtx).Errors.Any(e => e.Contains("40099") && e.Contains("another component")), "BarTender port the same as Web Desktop's: blocks");
+aoCtx.BarTenderPort = 40092;
+if (btVersions.Count > 0)
+{
+    Check(!AddOnConflictCheck.Evaluate(noServices, noPorts, aoCtx).Errors.Any(e => e.Contains("BarTender")), "BarTender with the release's newest build: nothing blocks");
+    aoCtx.BarTenderVersion = "BT1999";
+    Check(AddOnConflictCheck.Evaluate(noServices, noPorts, aoCtx).Errors.Any(e => e.Contains("BT1999")), "BarTender build not in the release: blocks");
+    aoCtx.BarTenderVersion = "";
+}
+var btHere = new HashSet<string> { AddOnServices.BarTenderServiceName };
+Check(AddOnConflictCheck.Evaluate(btHere, new HashSet<int> { 40092 }, aoCtx).Errors.Any(e => e.Contains(AddOnServices.BarTenderServiceName)), "BarTender service already there: blocks without Replace");
+var emptyRelease = new InstallContext { ReleaseFolder = Path.Combine(Path.GetTempPath(), "gw-no-such-release") };
+Check(AddOnConflictCheck.Evaluate(noServices, noPorts, emptyRelease).Errors.Count(e => e.Contains("release has no")) == 3, "add-ons missing from the release: Scheduler, Label Printing and Telemetry each named");
+
+// Profiles keep the add-ons; an old profile leaves the defaults alone.
+var aoSave = new InstallContext { LabelPrinting = LabelPrintingProvider.BarTender, BarTenderVersion = "BT2019R6", BarTenderPort = 40192, InstallTelemetry = false, ElasticsearchMemory = "2g", JaegerUiPort = 16700 };
+aoSave.InstallScheduler = false;
+var aoBack = new InstallContext();
+InstallProfile.FromJson(InstallProfile.From(aoSave, "test").ToJson()).ApplyTo(aoBack);
+Check(aoBack.LabelPrinting == LabelPrintingProvider.BarTender && aoBack.BarTenderVersion == "BT2019R6" && aoBack.BarTenderPort == 40192 && !aoBack.InstallTelemetry
+      && aoBack.ElasticsearchMemory == "2g" && aoBack.JaegerUiPort == 16700 && !aoBack.InstallScheduler, "profile round-trips the add-on choices");
+var oldBack = new InstallContext();
+InstallProfile.FromJson("{\"SqlServer\":\"OLD\",\"Sites\":{\"ProcessApp\":{\"Enabled\":true,\"SiteName\":\"Granite Process App\",\"Port\":40080}}}").ApplyTo(oldBack);
+Check(oldBack.InstallTelemetry && oldBack.LabelPrinting == LabelPrintingProvider.Zpl && oldBack.InstallScheduler && oldBack.Sites[GraniteComponent.ProcessApp].Port == 40080,
+      "a profile from before v0.8.0: add-ons keep their defaults, its own ports are kept");
 
 Console.WriteLine();
 Console.WriteLine($"{passes} passed, {failures} failed.");

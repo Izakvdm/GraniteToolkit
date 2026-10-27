@@ -22,7 +22,7 @@ public sealed class Step5CertificateControl : WizardStepControl
     private bool _defaultsApplied;
     private string _publicHost = string.Empty;
 
-    public override string StepTitle => "Step 5 of 6: HTTPS Certificate";
+    public override string StepTitle => "Step 6 of 7: HTTPS Certificate";
 
     public Step5CertificateControl()
     {
@@ -139,7 +139,7 @@ public sealed class Step5CertificateControl : WizardStepControl
             if (badDns is not null) { error = $"{badDns} is an IP address; put it in the IP addresses box."; return false; }
             if (!dns.Concat(ips).Contains(context.PublicHost, StringComparer.OrdinalIgnoreCase))
             {
-                var answer = MessageBox.Show(this, $"{context.PublicHost} (the address from Step 4) isn't on the certificate, so browsers will warn when using it. Continue anyway?",
+                var answer = MessageBox.Show(this, $"{context.PublicHost} (the address from Step 5) isn't on the certificate, so browsers will warn when using it. Continue anyway?",
                     "Certificate names", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (answer != DialogResult.Yes) { error = $"Add {context.PublicHost} to the certificate."; return false; }
             }

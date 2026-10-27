@@ -54,7 +54,7 @@ public sealed class Step6InstallControl : WizardStepControl
     private string? _lastLogFile;
     private readonly string _wizardVersion;
 
-    public override string StepTitle => "Step 6 of 6: Review and Install";
+    public override string StepTitle => "Step 7 of 7: Review and Install";
 
     /// <summary>Raised when an install starts/finishes, so MainForm can lock navigation mid-run.</summary>
     public event EventHandler<bool>? RunningChanged;
@@ -156,6 +156,18 @@ public sealed class Step6InstallControl : WizardStepControl
             sb.AppendLine("  Report Server    found on this server and set as Custodian's SSRSWebServiceUrl, only if that's empty");
         }
         sb.AppendLine();
+        sb.AppendLine("ADD-ONS");
+        sb.AppendLine($"  Scheduler        {(c.IsEnabled(GraniteComponent.Scheduler) ? "yes (IIS site below)" : "no")}");
+        sb.AppendLine(c.LabelPrinting switch
+        {
+            LabelPrintingProvider.Zpl => $"  Label printing   ZPL (IIS site below), labels in {c.LabelFolder}",
+            LabelPrintingProvider.BarTender => $"  Label printing   BarTender {c.EffectiveBarTenderVersion}: service \"{AddOnServices.BarTenderServiceName}\" on http://{c.PublicHost}:{c.BarTenderPort}/, labels in {c.LabelFolder}",
+            _ => "  Label printing   no"
+        });
+        sb.AppendLine(c.InstallTelemetry
+            ? $"  Telemetry        yes: Elasticsearch ({c.ElasticsearchMemory}, port {c.ElasticsearchPort}), collector {c.CollectorPort}, Jaeger UI http://localhost:{c.JaegerUiPort}/ (all on 127.0.0.1)"
+            : "  Telemetry        no (apps keep the shipped collector setting)");
+        sb.AppendLine();
         sb.AppendLine("WEBSITES (HTTPS)");
         foreach (var comp in c.EnabledComponents)
             sb.AppendLine($"  {comp.Title,-14} {c.Sites[comp.Key].SiteName,-24} {c.UrlFor(comp.Key)}");
@@ -163,7 +175,7 @@ public sealed class Step6InstallControl : WizardStepControl
         if (c.InstallAlongside)
             sb.AppendLine("  Alongside        yes: existing Granite sites, ports and folders are left as they are");
         if (c.ReplaceExistingSites)
-            sb.AppendLine("  !! Existing IIS sites with these names WILL BE REMOVED and recreated (their folders are kept as .bak)");
+            sb.AppendLine("  !! Existing IIS sites (and add-on services) with these names WILL BE REMOVED and recreated (their folders are kept as .bak)");
         sb.AppendLine();
         sb.AppendLine("CERTIFICATE");
         if (c.CertMode == CertificateMode.CreateSelfSigned)

@@ -29,7 +29,7 @@ public sealed class Step1ReleaseControl : WizardStepControl
     private bool _extracting;
     private CancellationTokenSource? _extractCts;
 
-    public override string StepTitle => "Step 1 of 6: Release and Install Folder";
+    public override string StepTitle => "Step 1 of 7: Release and Install Folder";
 
     public Step1ReleaseControl()
     {
@@ -38,7 +38,7 @@ public sealed class Step1ReleaseControl : WizardStepControl
         page.Controls.Add(MakeHint(
             "Installs the GraniteWMS core stack on this server: Web Desktop, Business API, Custodian API " +
             "and Process App, with the Granite database, IIS sites and an HTTPS certificate: on a new server, or over an earlier install. " +
-            "Nothing is changed until you press Start Install on Step 6, and a dry run there checks everything first."));
+            "Nothing is changed until you press Start Install on Step 7, and a dry run there checks everything first."));
 
         page.Controls.Add(MakeFieldLabel("Granite release (a folder, or the release .zip):"));
         page.Controls.Add(MakeRow(_txtRelease, _btnBrowseFolder, _btnBrowseZip));

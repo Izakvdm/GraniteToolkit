@@ -42,13 +42,14 @@ Copy the exe next to the release folder or zip on the server (or anywhere) and r
 1. **Release and Install Folder**: the Granite release as a folder or a `.zip` (checked for the four app folders, the create script and `GraniteScaffold\Prerequisites`; a zip is extracted to `C:\ProgramData\Granite Install Wizard\Releases` and reused next time), the install folder (default `C:\Program Files\GraniteWMS`, created on the spot if it doesn't exist), company name, date format. "Load saved profile" pre-fills every answer except passwords.
 2. **Prerequisites**: what the server already has (IIS features via DISM, URL Rewrite, ASP.NET Core 8 and 6 Hosting Bundles), and whether to install what's missing. Everything comes from the release's own `GraniteScaffold\Prerequisites`, so no internet is needed.
 3. **SQL Server**: instance (detected locally and on the network, same code as the BI wizard), how to connect (Windows or a SQL login; needs sysadmin), whether to **create a new, clean database** or **use an existing Granite database** (listed after Test Connection), and the SQL login the apps will use. Hotfix database scripts and Hotfix app files are separate options. **Test Connection must pass for the settings currently entered** before Next is allowed. It reports sysadmin, Windows-only authentication mode, an existing database, and whether an existing app login's password matches.
-4. **Websites**: the address users and scanners will type, and each component's IIS site/app pool name and HTTPS port (defaults 40099 Web Desktop, 40081 Business API, 40082 Custodian, 40080 Process App). Business API is always installed. **Replace existing IIS sites** (off by default, confirmed, never saved in a profile) reinstalls over sites that already have these names.
-5. **HTTPS Certificate**: create a self-signed certificate (every host name, IPv4 address and localhost as SANs, 5 years), or pick an existing one from Local Computer\Personal.
-6. **Review and Install**: a summary, a **Dry run** option, Save profile, and Start Install with a stage list and live log.
+4. **Add-ons** (v0.8.0, all on by default): the **Scheduler** (IIS site), **label printing** as ZPL (IIS site) or BarTender (Windows service, with a dropdown of the twelve BarTender builds in the release and its own HTTP port, default 40092) or none, and **Telemetry** (Elasticsearch, Jaeger collector and Jaeger UI as Windows services, with Elasticsearch's memory and the three main ports). Options missing from the release are greyed out.
+5. **Websites**: the address users and scanners will type, and each component's IIS site/app pool name and HTTPS port (defaults 40099 Web Desktop, 40081 Business API, 40082 Custodian, 40086 Process App, and when chosen 40093 Scheduler and 40092 Label Printing). Business API is always installed; the add-on rows follow the Add-ons step. **Replace existing IIS sites** (off by default, confirmed, never saved in a profile) reinstalls over sites, and add-on services, that already have these names.
+6. **HTTPS Certificate**: create a self-signed certificate (every host name, IPv4 address and localhost as SANs, 5 years), or pick an existing one from Local Computer\Personal.
+7. **Review and Install**: a summary, a **Dry run** option, Save profile, and Start Install with a stage list and live log.
 
 ## What "Start Install" does
 
-Ten stages, stopping at the first failure. With **Dry run** ticked, every read-only check runs for real (SQL connection and rights, existing database/login/sites/ports, parsing the create script) and every change is logged as "Would ..." without being made.
+Eleven stages, stopping at the first failure. With **Dry run** ticked, every read-only check runs for real (SQL connection and rights, existing database/login/sites/ports, parsing the create script) and every change is logged as "Would ..." without being made.
 
 1. **Pre-flight**: collects every problem and reports them all at once, before anything changes: not elevated, incomplete release, Business API off, duplicate ports, SQL not reachable / not sysadmin / Windows-only auth, database exists without "Drop and recreate", existing app login with the wrong password, create script won't parse, IIS site name or port already taken, port used by another program, chosen certificate gone or without a private key.
 2. **Prerequisites**: missing IIS features in one DISM call, then URL Rewrite, then the Hosting Bundle (in that order: the bundle only registers its IIS module if IIS is already there), then restarts WAS/W3SVC.
@@ -56,10 +57,11 @@ Ten stages, stopping at the first failure. With **Dry run** ticked, every read-o
 4. **Database**: creates the app login if missing; in "new" mode runs `GraniteDatabase_Create.sql` (in "existing" mode it doesn't touch the database's contents); maps the login into the database as db_owner; then, if chosen, runs `Hotfix\Database\*.sql` and the SQL inside `Hotfix\*.md`.
 5. **Copy files**: if replacing, the old sites with these names are removed first (site, app pool, http.sys SSL binding, the wizard's firewall rules for their old ports), since their worker processes hold files open; then each component to `<install>\<ReleaseFolder>`, Hotfix binaries on top if chosen (never their appsettings/web.config/nlog.config), Zone.Identifier removed. A non-empty target folder is renamed to `.bak-<timestamp>` first (retried for about 20 seconds while a just-stopped worker process lets go of its files).
 6. **Configure**: rewrites each `appsettings.json` (original kept as `appsettings.json.orig`).
-7. **IIS**: app pool (No Managed Code, AlwaysRunning, idle timeout off), HTTPS site, http.sys certificate binding, Modify rights for the pool identity for every site first; then each pool is recycled once and each site started.
-8. **Firewall**: one inbound TCP rule per port, named `Granite WMS - <component> (<port>)`.
-9. **Verify**: the app login reads `dbo.SystemSettings`; each site answers over HTTPS on localhost (Web Desktop specifically serves its `appsettings.json`). A 5xx or no answer is retried every 10 seconds for about a minute while the app starts.
-10. **Summary**: `InstallSummary.txt` and `InstallProfile.json` (no passwords) in the install folder.
+7. **IIS**: app pool (No Managed Code, AlwaysRunning, idle timeout off), HTTPS site, http.sys certificate binding, Modify rights for the pool identity for every site first; then each pool is recycled once and each site started. The Scheduler and ZPL label printing are sites like the rest.
+8. **Label printing and Telemetry services**: the BarTender service (`sc create`, delayed start, restart on failure; a service that won't start is a warning, since the usual cause is BarTender itself), then Telemetry: heap and port written, Elasticsearch installed as `granite-elasticsearch-x64` and waited for, the `jaeger-ilm-policy` and Jaeger indices created, and `granite-jaeger-collector` / `granite-jaeger-ui` registered with nssm.
+9. **Firewall**: one inbound TCP rule per port, named `Granite WMS - <component> (<port>)`, including the BarTender port. Telemetry gets none: it only listens on 127.0.0.1.
+10. **Verify**: the app login reads `dbo.SystemSettings`; each site answers over HTTPS on localhost (Web Desktop specifically serves its `appsettings.json`), and the BarTender service, Elasticsearch and the Jaeger UI answer over HTTP. A 5xx or no answer is retried every 10 seconds for about a minute while the app starts.
+11. **Summary**: `InstallSummary.txt` and `InstallProfile.json` (no passwords) in the install folder.
 
 Every run also writes a full log to `C:\ProgramData\Granite Install Wizard\Logs\`, passwords masked.
 
@@ -83,7 +85,7 @@ Every run also writes a full log to `C:\ProgramData\Granite Install Wizard\Logs\
 
 **Custodian's `Granite_Test` connection** ships pointing at a developer's `.\SQL2022` with their password. The catalog name is kept (nothing says whether Custodian uses it) but server and login are replaced so no developer credentials stay on a client server.
 
-**Default ports.** Web Desktop on 40099 is the standard across Granite installs. Process App (the scanner app) on 40080 is what the first real install used. Business API 40081 and Custodian 40082 are this wizard's choice. The release's own sample files mention 40081, 40086, 40096, 5001 and 6001 in different places, so they couldn't be used as a source.
+**Default ports.** Web Desktop on 40099 and Process App (the scanner app) on 40086 are the standard across Granite installs (Izak; Process App was 40080 before v0.8.0, as on the first real install, and the Business API's shipped `AllowedOrigins` names 40086). Business API 40081 and Custodian 40082 are this wizard's choice. The release's own sample files mention 40081, 40086, 40096, 5001 and 6001 in different places, so they couldn't be used as a source.
 
 ## Confirm on the next run
 
@@ -117,6 +119,31 @@ It does not verify SQL execution, DISM, installers, certificates, IIS, firewall 
 
 
 ## History
+
+### 2026-10-27: add-ons: Scheduler, label printing, Telemetry (v0.8.0)
+
+Izak noticed the wizard didn't install label printing or Telemetry (it skipped them on purpose since v0.5.0) and asked for them and the Scheduler, all on by default, with Web Desktop on 40099 and Process App on **40086** by default.
+
+What the releases ship (V6.0 folders and V7.0 inner zips are the same):
+
+- `GraniteScheduler` and `GraniteLabelPrintingZPL`: .NET 8 apps with a `web.config` for the ASP.NET Core Module, so they're IIS sites like the core stack: HTTPS, the same certificate, app pool and firewall handling. Defaults 40093 and 40092.
+- `GraniteLabelPrintingBartender\BT2010R1` ... `BT2022R8`: one .NET Framework build of `Granite.LabelPrinting.exe` per BarTender SDK version. It is a Windows service ("Granite Label Printing Service", from its own ServiceInstaller) that self-hosts ServiceStack on `EndPoint` (shipped `http://localhost:40092/`). The wizard copies only the chosen build, writes its `.exe.config` (connection string, `EndPoint=http://+:<port>/` so scanners and PCs can reach it, label folder), registers it with `sc create` as LocalSystem (its installer's default) with delayed start and restart on failure, and opens its port.
+- `GraniteTelemetry`: Elasticsearch 7.17.24 with its own JDK, Jaeger 1.66 and nssm, installed by `install.ps1`. The wizard does the same steps itself rather than running the script, which re-launches itself elevated in a new window (output and exit code lost), overwrites line 61 of `elasticsearch.yml` by number, waits on `pause` if Elasticsearch is slow, and leaves every listener on every address with no authentication.
+
+Decisions:
+
+- **Everything on loopback.** Elasticsearch gets `network.host: 127.0.0.1` (HTTP and transport), and every Jaeger listener is given `127.0.0.1:<port>`: OTLP gRPC/HTTP, the legacy gRPC/HTTP span ports, the UI, query gRPC and both admin ports. Jaeger's own defaults are all-interfaces. The Jaeger UI has no sign-in, so it is opened on the server (Izak's choice, 2026-10-27). The flag names were confirmed in the shipped 1.66 binaries.
+- **CORS** for the new apps is never the shipped `"*"`: Scheduler allows Web Desktop and itself, Label Printing (ZPL) allows Web Desktop and Process App, by every host name, like the core stack.
+- **Telemetry.CollectorEndpoint** in every app is set to `http://localhost:<collector port>` when Telemetry is installed, and left as shipped when it isn't (so an install alongside one that already has Telemetry keeps reporting to it).
+- **Web Desktop `URL_LabelPrint` and Process App `LabelPrintingEndPoint`** point at the ZPL site (HTTPS), the BarTender service (HTTP), or are cleared.
+- **One label folder**, `<install>\Labels\`, for both builds (the release's two configs name two different Program Files paths that nothing creates). Kept on reinstall.
+- **Services and reinstalls.** An existing add-on service blocks pre-flight unless "Replace existing" is ticked, in which case it is stopped and deleted before the copy stage (Elasticsearch's data moves to the `.bak` folder with the old files). With "Install alongside", an existing BarTender or Telemetry service blocks with advice: there is one per server, and an existing collector already serves both installs.
+- **Release extraction.** The add-on inner zips are now unpacked with the core stack. Extraction markers carry a layout version, so a release extracted by an older wizard is unpacked again rather than reused without the add-ons.
+- **Profiles** save the add-on choices; a profile from an older wizard leaves the new defaults alone.
+
+Not checked yet on a real server: that `elasticsearch-service.bat install` behaves under `C:\Program Files\GraniteWMS\GraniteTelemetry` exactly as it does from the release folder, the BarTender service starting under LocalSystem with BarTender installed, and whether Web Desktop calls `URL_LabelPrint` from the browser (if it does, an HTTPS Web Desktop calling the HTTP BarTender service would be blocked as mixed content, and ZPL is the safer choice).
+
+LogicHarness: **276 checks against V6.0, 267 against V7.0, all passing (27 October 2026).** The whole solution builds with 0 warnings.
 
 ### 2026-10-06: install alongside an existing install (v0.7.0)
 

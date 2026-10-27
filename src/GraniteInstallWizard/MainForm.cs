@@ -71,6 +71,7 @@ public sealed class MainForm : Form
             new Step1ReleaseControl(),
             new Step2PrerequisitesControl(),
             new Step3SqlServerControl(),
+            new StepAddOnsControl(),
             new Step4WebsitesControl(),
             new Step5CertificateControl(),
             installStep

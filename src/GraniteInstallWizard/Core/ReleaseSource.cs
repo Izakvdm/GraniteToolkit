@@ -20,14 +20,22 @@ namespace GraniteInstallWizard.Core;
 /// Hotfix\ProcessApp.zip and so on) instead of a folder. The inner zips the
 /// core stack needs (see ReleaseLayout.IsNeededInnerZip) are unpacked next
 /// to where they sit, which gives the same layout as V6.0. The rest
-/// (Telemetry at 470 MB, integrations, label printing, ERP database packs)
-/// are skipped, which also keeps the extraction small. A V7.0 release that
+/// (integrations, ERP database packs) are skipped, which also keeps the
+/// extraction small. v0.8.0 adds the add-ons the wizard can now install
+/// (Scheduler, label printing, and Telemetry at 470 MB). A V7.0 release that
 /// was unzipped by hand still has its inner zips, so a folder like that is
 /// unpacked into the same Releases folder rather than into the user's own.
 /// </remarks>
 public static class ReleaseSource
 {
     private const string MarkerFile = ".granite-install-wizard-extracted";
+
+    /// <summary>
+    /// Part of every marker stamp. Bumped whenever the set of inner zips
+    /// that get unpacked changes (v2, v0.8.0: the add-ons), so an extraction
+    /// made by an older wizard without them is redone rather than reused.
+    /// </summary>
+    private const string LayoutVersion = "v2";
 
     public static bool IsZip(string path) =>
         path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && File.Exists(path);
@@ -118,7 +126,7 @@ public static class ReleaseSource
     public static string ExtractZip(string zipPath, string extractionRoot, IProgress<int>? progress, CancellationToken token)
     {
         var info = new FileInfo(zipPath);
-        string stamp = $"zip|{info.Length}|{info.LastWriteTimeUtc:O}|{info.FullName}";
+        string stamp = $"{LayoutVersion}|zip|{info.Length}|{info.LastWriteTimeUtc:O}|{info.FullName}";
         string target = Path.Combine(extractionRoot, Path.GetFileNameWithoutExtension(zipPath));
 
         if (TryReuse(target, stamp, out string? reused))
@@ -159,7 +167,7 @@ public static class ReleaseSource
             totalBytes += fi.Length;
             newest = Math.Max(newest, fi.LastWriteTimeUtc.Ticks);
         }
-        string stamp = $"folder|{files.Count}|{totalBytes}|{newest}|{source}";
+        string stamp = $"{LayoutVersion}|folder|{files.Count}|{totalBytes}|{newest}|{source}";
         string target = Path.Combine(extractionRoot, Path.GetFileName(source));
 
         if (TryReuse(target, stamp, out string? reused))

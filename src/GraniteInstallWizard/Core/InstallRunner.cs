@@ -10,7 +10,7 @@ public enum StageState { Pending, Running, Done, Failed, Skipped }
 public sealed record InstallResult(bool Succeeded, bool VerifyFailed, bool RestartNeeded, bool Cancelled, string SummaryText, string LogFile);
 
 /// <summary>
-/// Runs the install end to end, in ten stages, reporting each log line and
+/// Runs the install end to end, in eleven stages, reporting each log line and
 /// stage change back to Step 6. With InstallContext.DryRun set it runs
 /// every read-only check for real (SQL connection, database/login/site/
 /// port checks, script parsing) and logs every change it would make
@@ -33,6 +33,7 @@ public sealed class InstallRunner
         "Copy application files",
         "Configure applications",
         "IIS app pools and sites",
+        "Label printing and Telemetry services",
         "Firewall rules",
         "Verify installation",
         "Summary"
@@ -101,12 +102,17 @@ public sealed class InstallRunner
                 {
                     // Replaced sites go first: their app pools hold files open
                     // in the very folders the copy renames to .bak.
-                    if (c.ReplaceExistingSites) await new IisService(Log).RemoveSitesBeingReplacedAsync(c, token);
+                    if (c.ReplaceExistingSites)
+                    {
+                        await new IisService(Log).RemoveSitesBeingReplacedAsync(c, token);
+                        await new AddOnInstaller(Log).RemoveServicesBeingReplacedAsync(c, token);
+                    }
                     await new FileDeployer(Log).DeployAsync(c, token);
                 },
                 () => ConfigureAsync(c, token),
                 () => new IisService(Log).CreateSitesAsync(c, state.Thumbprint ?? string.Empty, token),
-                () => c.OpenFirewall ? new IisService(Log).OpenFirewallAsync(c, token) : SkipAsync("Firewall rules turned off on Step 4."),
+                () => AddOnServicesAsync(c, state, token),
+                () => c.OpenFirewall ? new IisService(Log).OpenFirewallAsync(c, token) : SkipAsync("Firewall rules turned off on the Websites step."),
                 () => VerifyAsync(c, state, token),
                 () => SummaryAsync(c, state, logFile)
             };
@@ -150,6 +156,7 @@ public sealed class InstallRunner
         public string? CertFile;
         public List<string> Checks = new();
         public bool VerifyFailed;
+        public bool BarTenderNotRunning;
         public string Summary = string.Empty;
     }
 
@@ -183,6 +190,8 @@ public sealed class InstallRunner
             errors.Add("The Business API must be installed: every other component depends on it.");
         var ports = c.EnabledComponents.Select(x => c.Sites[x.Key].Port).ToList();
         if (ports.Distinct().Count() != ports.Count) errors.Add("Two components are set to the same port.");
+        if (c.InstallBarTender && string.IsNullOrWhiteSpace(c.PublicHost))
+            errors.Add("BarTender label printing needs the server address from the Websites step.");
 
         // SQL Server
         try
@@ -227,22 +236,30 @@ public sealed class InstallRunner
         errors.AddRange(siteCheck.Errors);
         warnings.AddRange(siteCheck.Warnings);
 
+        // Add-ons that are Windows services: release contents, services that
+        // already exist, and their ports (v0.8.0).
+        var addOnCheck = AddOnConflictCheck.Evaluate(AddOnInstaller.ExistingServices(), LocalAddressDiscovery.ListeningTcpPorts(), c, await PortScanner.ExcludedRangesAsync(token));
+        errors.AddRange(addOnCheck.Errors);
+        warnings.AddRange(addOnCheck.Warnings);
+
         if (c.CertMode == CertificateMode.UseExisting)
         {
             X509Certificate2? cert = string.IsNullOrWhiteSpace(c.ExistingCertThumbprint) ? null : CertificateService.Find(c.ExistingCertThumbprint);
-            if (cert is null) errors.Add("The certificate chosen on Step 5 is no longer in Local Computer\\Personal.");
-            else if (!cert.HasPrivateKey) errors.Add("The certificate chosen on Step 5 has no private key, so IIS can't use it.");
+            if (cert is null) errors.Add("The certificate chosen on Step 6 is no longer in Local Computer\\Personal.");
+            else if (!cert.HasPrivateKey) errors.Add("The certificate chosen on Step 6 has no private key, so IIS can't use it.");
         }
 
-        foreach (var comp in c.EnabledComponents)
+        var targets = c.EnabledComponents.Select(comp => c.InstallPathFor(comp)).ToList();
+        if (c.InstallBarTender) targets.Add(c.BarTenderInstallPath);
+        if (c.InstallTelemetry) targets.Add(c.TelemetryInstallPath);
+        foreach (string dst in targets)
         {
-            string dst = c.InstallPathFor(comp);
             if (Directory.Exists(dst) && Directory.EnumerateFileSystemEntries(dst).Any())
             {
                 // Alongside means the existing install is left alone, so its
                 // folders must not be moved to .bak under it.
                 if (c.InstallAlongside)
-                    errors.Add($"{dst} already has files in it, and \"Install alongside\" is ticked on Step 4. Choose a different install folder on Step 1 (e.g. {c.InstallRoot.TrimEnd('\\')}{(PortPlanner.ReleaseVersion(c.ReleaseSourcePath) is string v ? " V" + v : " 2")}) so the existing install's files aren't moved.");
+                    errors.Add($"{dst} already has files in it, and \"Install alongside\" is ticked on the Websites step. Choose a different install folder on Step 1 (e.g. {c.InstallRoot.TrimEnd('\\')}{(PortPlanner.ReleaseVersion(c.ReleaseSourcePath) is string v ? " V" + v : " 2")}) so the existing install's files aren't moved.");
                 else
                     warnings.Add($"{dst} is not empty; it will be renamed to a .bak folder first.");
             }
@@ -320,6 +337,41 @@ public sealed class InstallRunner
             await File.WriteAllTextAsync(path, result.Json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), token);
             Log(LogLevel.Success, $"{comp.ReleaseFolder}\\appsettings.json updated: {changes}");
         }
+
+        if (c.InstallBarTender)
+        {
+            string folder = c.DryRun ? c.BarTenderReleasePath : c.BarTenderInstallPath;
+            string path = Path.Combine(folder, AddOnServices.BarTenderExe + ".config");
+            if (!File.Exists(path)) throw new FileNotFoundException($"{AddOnServices.BarTenderExe}.config not found for BarTender label printing: {path}");
+            AppSettingsResult result = AddOnConfig.ApplyBarTenderConfig(await File.ReadAllTextAsync(path, token), c);
+            string changes = string.Join("; ", result.Changes);
+            if (c.DryRun)
+            {
+                Log(LogLevel.DryRun, $"Would update {AddOnServices.BarTenderExe}.config: {changes}");
+                return;
+            }
+            string backup = path + ".orig";
+            if (!File.Exists(backup)) File.Copy(path, backup);
+            await File.WriteAllTextAsync(path, result.Json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), token);
+            Log(LogLevel.Success, $"{AddOnServices.BarTenderExe}.config updated: {changes}");
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // 8. Add-on services: BarTender label printing and Telemetry
+    // ---------------------------------------------------------------------
+    private async Task AddOnServicesAsync(InstallContext c, RunState state, CancellationToken token)
+    {
+        if (!c.InstallBarTender && !c.InstallTelemetry)
+        {
+            Log(LogLevel.Info, c.IsEnabled(GraniteComponent.LabelPrinting)
+                ? "Label printing (ZPL) is an IIS site, set up in the previous stage. Telemetry not chosen."
+                : "Neither BarTender label printing nor Telemetry chosen on the Add-ons step.");
+            return;
+        }
+        var installer = new AddOnInstaller(Log);
+        if (c.InstallBarTender) state.BarTenderNotRunning = !await installer.InstallBarTenderAsync(c, token);
+        if (c.InstallTelemetry) await installer.InstallTelemetryAsync(c, token);
     }
 
     // ---------------------------------------------------------------------
@@ -348,6 +400,10 @@ public sealed class InstallRunner
         sb.AppendLine();
         foreach (var comp in c.EnabledComponents)
             sb.AppendLine($"{comp.Title + ":",-15} {c.UrlFor(comp.Key)}");
+        if (c.InstallBarTender)
+            sb.AppendLine($"{"Label Printing:",-15} {c.LabelPrintUrl} (BarTender {c.EffectiveBarTenderVersion} service, HTTP)");
+        if (c.InstallTelemetry)
+            sb.AppendLine($"{"Jaeger UI:",-15} http://localhost:{c.JaegerUiPort}/ (this server only)");
         sb.AppendLine();
         sb.AppendLine($"Install folder:   {c.InstallRoot}");
         sb.AppendLine($"SQL Server:       {c.SqlServer}");
@@ -366,6 +422,18 @@ public sealed class InstallRunner
         {
             sb.AppendLine();
             sb.AppendLine("Windows asked for a restart. Restart the server before go-live.");
+        }
+        if (c.LabelPrinting != LabelPrintingProvider.None)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"Label files: copy the client's {(c.InstallBarTender ? ".btw" : ".zpl")} labels into {c.LabelFolder}");
+        }
+        if (c.InstallBarTender)
+        {
+            sb.AppendLine("The BarTender service runs as Local System. If BarTender needs a user account to print,");
+            sb.AppendLine($"set one on \"{AddOnServices.BarTenderServiceName}\" in services.msc (Log On tab).");
+            if (state.BarTenderNotRunning)
+                sb.AppendLine($"!! It isn't running yet: check BarTender {c.EffectiveBarTenderVersion} is installed and licensed, then start it.");
         }
         sb.AppendLine();
         sb.AppendLine("Next: sign in to Web Desktop, and install the certificate file on scanners and client PCs.");

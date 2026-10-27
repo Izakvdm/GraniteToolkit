@@ -12,7 +12,7 @@ public static class ModuleCatalog
     public static readonly IReadOnlyList<ModuleInfo> All = new[]
     {
         new ModuleInfo(ModuleId.Install, "Install GraniteWMS",
-            "The core stack on this server: Web Desktop, Business API, Custodian and Process App, with the database, IIS sites, certificate and firewall rules.",
+            "The core stack on this server: Web Desktop, Business API, Custodian and Process App, plus the Scheduler, label printing and Telemetry, with the database, IIS sites, services, certificate and firewall rules.",
             "GraniteInstallWizard.exe", DeveloperOnly: false),
         new ModuleInfo(ModuleId.Address, "Change server address",
             "Moves an install to a new address: where Web Desktop and Process App find the Business API, the APIs' allowed origins, and the HTTPS certificate if it doesn't cover the new address.",

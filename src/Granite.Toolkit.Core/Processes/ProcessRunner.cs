@@ -20,7 +20,9 @@ public static class ProcessRunner
     /// <param name="arguments">One entry per argument; quoting is done by ProcessStartInfo.</param>
     /// <param name="timeout">Kills the process if it runs longer. Installers get generous timeouts.</param>
     /// <param name="workingDirectory">Folder the tool starts in, for tools that resolve relative paths (NiFi's command-line tools read ./conf). Null keeps the caller's.</param>
-    public static async Task<ProcessResult> RunAsync(string fileName, IEnumerable<string> arguments, TimeSpan timeout, CancellationToken token, string? workingDirectory = null)
+    /// <param name="environment">Extra environment variables for the child only (Elasticsearch's ES_JAVA_HOME, Jaeger's ES_USE_ILM). Null adds none.</param>
+    public static async Task<ProcessResult> RunAsync(string fileName, IEnumerable<string> arguments, TimeSpan timeout, CancellationToken token, string? workingDirectory = null,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         var psi = new ProcessStartInfo(fileName)
         {
@@ -33,6 +35,8 @@ public static class ProcessRunner
             StandardErrorEncoding = Encoding.UTF8
         };
         foreach (string a in arguments) psi.ArgumentList.Add(a);
+        if (environment is not null)
+            foreach (var (name, value) in environment) psi.Environment[name] = value;
 
         using var process = new Process { StartInfo = psi };
         var output = new StringBuilder();

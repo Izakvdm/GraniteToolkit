@@ -131,9 +131,35 @@ public sealed class InstallContext
     public string SqlCheckKey =>
         string.Join("|", SqlServer, SqlAuth, SqlAdminUser, SqlAdminPassword, DatabaseMode, DatabaseName, AppLogin);
 
-    // ----- Step 4: websites ---------------------------------------------------
+    // ----- Step 4: add-ons (v0.8.0) ---------------------------------------------
+    // Everything on by default (Izak, 2026-10-27). The Scheduler and the ZPL
+    // label printing app are IIS sites, so their names and ports live in
+    // Sites with the core stack; whether they're installed is decided here.
+
+    /// <summary>Install the Granite Scheduler as an IIS site (Sites[Scheduler]).</summary>
+    public bool InstallScheduler
+    {
+        get => Sites[GraniteComponent.Scheduler].Enabled;
+        set => Sites[GraniteComponent.Scheduler].Enabled = value;
+    }
+
+    public LabelPrintingProvider LabelPrinting { get; set; } = LabelPrintingProvider.Zpl;
+
+    /// <summary>Folder under GraniteLabelPrintingBartender, e.g. BT2022R8. Empty: the newest in the release.</summary>
+    public string BarTenderVersion { get; set; } = string.Empty;
+
+    /// <summary>The BarTender service's own HTTP listener (it isn't an IIS site, so it has no certificate).</summary>
+    public int BarTenderPort { get; set; } = AddOnServices.BarTenderDefaultPort;
+
+    public bool InstallTelemetry { get; set; } = true;
+    public string ElasticsearchMemory { get; set; } = AddOnServices.ElasticsearchDefaultMemory;
+    public int ElasticsearchPort { get; set; } = AddOnServices.ElasticsearchDefaultPort;
+    public int CollectorPort { get; set; } = AddOnServices.CollectorDefaultPort;
+    public int JaegerUiPort { get; set; } = AddOnServices.JaegerUiDefaultPort;
+
+    // ----- Step 5: websites ---------------------------------------------------
     public string PublicHost { get; set; } = string.Empty;
-    public Dictionary<string, SiteSettings> Sites { get; } = GraniteComponent.CoreStack.ToDictionary(
+    public Dictionary<string, SiteSettings> Sites { get; } = GraniteComponent.AllSites.ToDictionary(
         c => c.Key,
         c => new SiteSettings { Enabled = true, SiteName = c.DefaultSiteName, Port = c.DefaultPort });
     public bool OpenFirewall { get; set; } = true;
@@ -153,7 +179,7 @@ public sealed class InstallContext
     /// </summary>
     public bool InstallAlongside { get; set; }
 
-    // ----- Step 5: certificate --------------------------------------------------
+    // ----- Step 6: certificate --------------------------------------------------
     public CertificateMode CertMode { get; set; } = CertificateMode.CreateSelfSigned;
     public string CertFriendlyName { get; set; } = "Granite WMS";
     public List<string> CertDnsNames { get; set; } = new();
@@ -164,14 +190,54 @@ public sealed class InstallContext
     /// <summary>Names on the existing certificate picked on Step 5, used for CORS origins.</summary>
     public List<string> ExistingCertNames { get; set; } = new();
 
-    // ----- Step 6 ----------------------------------------------------------------
+    // ----- Step 7 ----------------------------------------------------------------
     public bool DryRun { get; set; }
 
     // ----- Derived -----------------------------------------------------------------
+    /// <summary>Every IIS site this install creates, core stack first.</summary>
     public IEnumerable<GraniteComponent> EnabledComponents =>
-        GraniteComponent.CoreStack.Where(c => Sites[c.Key].Enabled);
+        GraniteComponent.AllSites.Where(c => IsEnabled(c.Key));
 
-    public bool IsEnabled(string key) => Sites.TryGetValue(key, out var s) && s.Enabled;
+    /// <summary>
+    /// Whether the component's IIS site is installed. The Label Printing
+    /// site only when the ZPL build is chosen: the BarTender build is a
+    /// Windows service, not a site.
+    /// </summary>
+    public bool IsEnabled(string key) =>
+        Sites.TryGetValue(key, out var s) && s.Enabled
+        && (key != GraniteComponent.LabelPrinting || LabelPrinting == LabelPrintingProvider.Zpl);
+
+    public bool InstallBarTender => LabelPrinting == LabelPrintingProvider.BarTender;
+
+    /// <summary>The BarTender build to install: the one chosen, or the newest in the release.</summary>
+    public string EffectiveBarTenderVersion =>
+        BarTenderVersion.Length > 0 ? BarTenderVersion : AddOnServices.BarTenderVersions(ReleaseFolder).LastOrDefault() ?? string.Empty;
+
+    public string BarTenderReleasePath =>
+        ReleaseLayout.Resolve(ReleaseFolder, AddOnServices.BarTenderReleaseFolder, EffectiveBarTenderVersion);
+
+    public string BarTenderInstallPath => Path.Combine(InstallRoot, AddOnServices.BarTenderReleaseFolder);
+
+    public string TelemetryReleasePath => ReleaseLayout.Resolve(ReleaseFolder, AddOnServices.TelemetryReleaseFolder);
+
+    public string TelemetryInstallPath => Path.Combine(InstallRoot, AddOnServices.TelemetryReleaseFolder);
+
+    public string LabelFolder => AddOnServices.LabelFolder(InstallRoot);
+
+    /// <summary>
+    /// What Web Desktop's URL_LabelPrint and Process App's
+    /// LabelPrintingEndPoint point at: the ZPL site over HTTPS, the
+    /// BarTender service over HTTP, or empty when there's no label printing.
+    /// </summary>
+    public string LabelPrintUrl => LabelPrinting switch
+    {
+        LabelPrintingProvider.Zpl when IsEnabled(GraniteComponent.LabelPrinting) => UrlFor(GraniteComponent.LabelPrinting),
+        LabelPrintingProvider.BarTender => $"http://{PublicHost}:{BarTenderPort}/",
+        _ => string.Empty
+    };
+
+    /// <summary>Telemetry.CollectorEndpoint for every app. Loopback only: the collector never listens on the network.</summary>
+    public string CollectorEndpoint => $"http://localhost:{CollectorPort}";
 
     public string InstallPathFor(GraniteComponent c) => Path.Combine(InstallRoot, c.ReleaseFolder);
 

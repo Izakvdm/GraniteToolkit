@@ -42,7 +42,7 @@ public static class SiteConflictCheck
                 if (c.ReplaceExistingSites)
                     warnings.Add($"The existing IIS site \"{s.SiteName}\" and its app pool will be removed and recreated.");
                 else
-                    errors.Add($"An IIS site called \"{s.SiteName}\" already exists. Tick \"Replace existing IIS sites\" on Step 4 to reinstall over it, or choose another site name.");
+                    errors.Add($"An IIS site called \"{s.SiteName}\" already exists. Tick \"Replace existing IIS sites\" on Step 5 (Websites) to reinstall over it, or choose another site name.");
             }
 
             // A port held by the same-named site is already covered by the
@@ -51,12 +51,12 @@ public static class SiteConflictCheck
                 && !string.Equals(x.Name, s.SiteName, StringComparison.OrdinalIgnoreCase)
                 && x.Bindings.Any(b => b.Port == s.Port));
             if (clash is not null)
-                errors.Add($"Port {s.Port} ({comp.Title}) is already used by the IIS site \"{clash.Name}\", which isn't being replaced. Choose another port on Step 4.");
+                errors.Add($"Port {s.Port} ({comp.Title}) is already used by the IIS site \"{clash.Name}\", which isn't being replaced. Choose another port on Step 5 (Websites).");
             else if (!replacedPorts.Contains(s.Port) && listeningPorts.Contains(s.Port) && !existingSites.Any(x => x.Bindings.Any(b => b.Port == s.Port)))
                 errors.Add($"Port {s.Port} ({comp.Title}) is already in use by another program on this server.");
 
             if (excludedRanges?.FirstOrDefault(r => r.Contains(s.Port)) is { Start: > 0 } reserved)
-                errors.Add($"Port {s.Port} ({comp.Title}) is reserved by Windows (excluded range {reserved}, usually Hyper-V, WSL or Docker), so IIS can't use it. Use \"Find free ports\" on Step 4.");
+                errors.Add($"Port {s.Port} ({comp.Title}) is reserved by Windows (excluded range {reserved}, usually Hyper-V, WSL or Docker), so IIS can't use it. Use \"Find free ports\" on Step 5 (Websites).");
         }
 
         return new Result(errors, warnings, toReplace);
