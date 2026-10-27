@@ -1,0 +1,68 @@
+GraniteWMS Toolkit 0.3.5: checking the download
+=================================================
+
+Why
+---
+A SHA-256 checksum is a 64-character fingerprint of a file. If a single byte
+of the file changes (a broken download, a Dropbox sync problem, or someone
+tampering with it), the fingerprint comes out completely different.
+SHA256SUMS.txt lists the fingerprints the files had when they were built.
+Check before you install. It takes a minute.
+
+The expected values
+-------------------
+GraniteToolkit-0.3.5.msi
+  ae0ba39d24809aca9955b7f64d3f6b3ef0f11376e4e8bf7e1d0c41e6387f12c4
+
+GraniteToolkit-0.3.5-portable.zip
+  ab53cbe24b84ef709a02465a4d3d6a4dd9eb1690bbb0fec1a163d4c7fed266a8
+
+Izak also sends the MSI value separately (email or Teams). Compare against
+that one as well: a checksum file stored next to the MSI only proves the
+download is intact, not who put it there.
+
+
+Option 1: check one file (PowerShell)
+-------------------------------------
+1. Open the folder you downloaded the files to in File Explorer.
+2. Click the address bar, type  powershell  and press Enter.
+   A PowerShell window opens in that folder.
+3. Run:
+
+   Get-FileHash .\GraniteToolkit-0.3.5.msi -Algorithm SHA256
+
+4. Compare the Hash it prints with the MSI value above. Case doesn't
+   matter (PowerShell prints capitals). Every character must match.
+
+
+Option 2: check everything in SHA256SUMS.txt at once (PowerShell)
+-----------------------------------------------------------------
+Put SHA256SUMS.txt in the same folder as the files, open PowerShell there
+as in Option 1, and paste this as one line:
+
+   Get-Content .\SHA256SUMS.txt | ForEach-Object { $h, $f = $_.Trim() -split '\s+', 2; if (-not (Test-Path $f)) { "MISSING $f" } elseif ((Get-FileHash $f -Algorithm SHA256).Hash -eq $h) { "OK      $f" } else { "FAIL    $f" } }
+
+You should see OK for every file you downloaded. MISSING just means you
+didn't download that file (for example the portable zip).
+
+
+Option 3: Command Prompt (no PowerShell)
+----------------------------------------
+   certutil -hashfile GraniteToolkit-0.3.5.msi SHA256
+
+certutil prints the hash in lower case; compare it with the value above.
+
+
+If it doesn't match
+-------------------
+- Don't install it.
+- Delete the file and download it again from the Dropbox.
+- Still different? Tell Izak before going further. Don't use a copy from
+  anywhere else (email, USB stick, another share).
+
+
+After it matches
+----------------
+This build isn't code-signed yet, so Windows SmartScreen warns when you
+run the MSI. Click "More info", then "Run anyway". That warning is expected
+for 0.3.5. A checksum mismatch is not.
