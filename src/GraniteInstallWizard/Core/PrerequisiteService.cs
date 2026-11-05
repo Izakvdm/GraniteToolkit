@@ -9,9 +9,11 @@ public sealed record PrereqStatus(PrereqId Id, string Name, bool Installed, bool
 
 /// <summary>
 /// Detects and installs what the core stack needs on the server: IIS
-/// features, URL Rewrite, and the ASP.NET Core Hosting Bundle, all from
-/// the release's own GraniteScaffold\Prerequisites folder (so no internet
-/// access is needed on the server).
+/// features, URL Rewrite, and the ASP.NET Core Hosting Bundle, from the
+/// release's own GraniteScaffold\Prerequisites folder (so no internet
+/// access is needed on the server). When a release leaves the Hosting
+/// Bundle out, Step 2 can fetch it from Microsoft into the wizard's
+/// administrators-only cache; see <see cref="HostingBundleDownloader"/>.
 /// </summary>
 public sealed class PrerequisiteService
 {
@@ -70,21 +72,100 @@ public sealed class PrerequisiteService
     }
 
     /// <summary>
-    /// Finds an installer in the release's GraniteScaffold\Prerequisites
-    /// folder. Newest version wins when there are several.
+    /// Where installers the release didn't ship are kept:
+    /// C:\ProgramData\Granite Install Wizard\Prerequisites\&lt;IIS or .NET&gt;.
+    /// Administrators only, like the rest of the wizard's data folder.
+    /// </summary>
+    public static string CacheRoot => Path.Combine(WizardDataFolder.Root, "Prerequisites");
+
+    /// <summary>The subfolder and file pattern for each installer, shared by the release and the cache.</summary>
+    public static (string Sub, string Pattern) InstallerLocation(PrereqId id) => id switch
+    {
+        PrereqId.UrlRewrite => ("IIS", "rewrite_amd64*.msi"),
+        PrereqId.DotNet8Hosting => (".NET", DotNetReleaseMetadata.InstallerPattern(8)),
+        PrereqId.DotNet6Hosting => (".NET", DotNetReleaseMetadata.InstallerPattern(6)),
+        _ => (string.Empty, string.Empty)
+    };
+
+    /// <summary>The .NET major version a Hosting Bundle prerequisite is for, or null.</summary>
+    public static int? HostingMajor(PrereqId id) => id switch
+    {
+        PrereqId.DotNet8Hosting => 8,
+        PrereqId.DotNet6Hosting => 6,
+        _ => null
+    };
+
+    /// <summary>
+    /// Finds an installer: the release's own GraniteScaffold\Prerequisites
+    /// folder first, then the wizard's cache (where Step 2's "Download from
+    /// Microsoft" puts the Hosting Bundle). Newest version wins within a
+    /// folder. The cache is only used while it's administrators-only.
     /// </summary>
     public static string? FindInstaller(InstallContext c, PrereqId id)
     {
-        (string sub, string pattern) = id switch
+        (string sub, string pattern) = InstallerLocation(id);
+        if (pattern.Length == 0) return null;
+        string ext = Path.GetExtension(pattern);
+        foreach (string root in new[] { c.PrerequisitesRoot, CacheRoot })
         {
-            PrereqId.UrlRewrite => ("IIS", "rewrite_amd64*.msi"),
-            PrereqId.DotNet8Hosting => (".NET", "dotnet-hosting-8.*-win.exe"),
-            PrereqId.DotNet6Hosting => (".NET", "dotnet-hosting-6.*-win.exe"),
-            _ => (string.Empty, string.Empty)
-        };
-        string dir = Path.Combine(c.PrerequisitesRoot, sub);
-        if (pattern.Length == 0 || !Directory.Exists(dir)) return null;
-        return Directory.GetFiles(dir, pattern).OrderByDescending(f => f, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+            string dir = Path.Combine(root, sub);
+            if (!Directory.Exists(dir)) continue;
+            if (root == CacheRoot && !CacheIsTrusted()) continue;
+            string? found = Directory.GetFiles(dir, pattern)
+                .Where(f => Path.GetExtension(f).Equals(ext, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(f => VersionIn(Path.GetFileName(f)))
+                .ThenByDescending(f => f, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault();
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    private static bool CacheIsTrusted()
+    {
+        try { return SecureFolders.UntrustedWriters(CacheRoot).Count == 0; }
+        catch { return false; }
+    }
+
+    /// <summary>"dotnet-hosting-8.0.33-win.exe" sorts above "dotnet-hosting-8.0.4-win.exe".</summary>
+    private static Version VersionIn(string fileName)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(fileName, @"\d+(\.\d+){1,3}");
+        return m.Success && Version.TryParse(m.Value, out var v) ? v : new Version(0, 0);
+    }
+
+    /// <summary>The cache folder for one installer kind, created and locked to administrators.</summary>
+    public static string PrepareCacheFolder(PrereqId id)
+    {
+        SecureFolders.EnsureAdminOnly(WizardDataFolder.Root);
+        SecureFolders.EnsureAdminOnly(CacheRoot);
+        string dir = Path.Combine(CacheRoot, InstallerLocation(id).Sub);
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    /// <summary>
+    /// Cheap checks for pre-flight (no DISM): each prerequisite that's
+    /// missing and ticked for install but has no installer, release or
+    /// cache. Caught here, before anything changes, instead of halfway
+    /// through stage 2.
+    /// </summary>
+    public static IReadOnlyList<string> MissingInstallers(InstallContext c)
+    {
+        var problems = new List<string>();
+        void Need(PrereqId id, string name, bool installed, bool wanted)
+        {
+            if (installed || !wanted || FindInstaller(c, id) is not null) return;
+            (string sub, string pattern) = InstallerLocation(id);
+            string where = Path.Combine(CacheRoot, sub);
+            problems.Add(HostingMajor(id) is not null
+                ? $"{name}: the installer isn't in this release (GraniteScaffold\\Prerequisites\\{sub}). On Step 2, click \"Download from Microsoft\", or copy {pattern} into {where}."
+                : $"{name}: the installer isn't in this release (GraniteScaffold\\Prerequisites\\{sub}). Copy {pattern} from Microsoft into {where}.");
+        }
+        Need(PrereqId.UrlRewrite, "IIS URL Rewrite module", UrlRewriteInstalled, c.InstallUrlRewrite);
+        Need(PrereqId.DotNet8Hosting, "ASP.NET Core 8 Hosting Bundle", AspNetCoreRuntime(8) is not null && AncmInstalled, c.InstallDotNet8Hosting);
+        Need(PrereqId.DotNet6Hosting, "ASP.NET Core 6 Hosting Bundle", AspNetCoreRuntime(6) is not null, c.InstallDotNet6Hosting);
+        return problems;
     }
 
     /// <summary>Installs whatever is missing. Returns true if Windows asked for a restart.</summary>
@@ -165,7 +246,14 @@ public sealed class PrerequisiteService
 
         string? installer = FindInstaller(c, id);
         if (installer is null)
-            throw new FileNotFoundException($"{s.Name} installer not found under {c.PrerequisitesRoot}.");
+            throw new FileNotFoundException($"{s.Name} installer not found under {c.PrerequisitesRoot} or {CacheRoot}.");
+
+        // Every prerequisite installer is Microsoft's, so it runs only with a
+        // valid Microsoft signature, wherever it came from (v0.9.0).
+        var signature = HostingBundleDownloader.VerifyMicrosoftSignature(installer);
+        if (!signature.Ok)
+            throw new InvalidOperationException($"{s.Name}: {Path.GetFileName(installer)} was not run because {signature.Detail}");
+        Log(LogLevel.Detail, $"{Path.GetFileName(installer)}: {signature.Detail}.");
 
         bool isMsi = installer.EndsWith(".msi", StringComparison.OrdinalIgnoreCase);
         string file = isMsi ? "msiexec.exe" : installer;

@@ -9,3 +9,5 @@ global using Granite.Toolkit.Core.Net;
 global using Granite.Toolkit.Core.Processes;
 global using Granite.Toolkit.Core.Sql;
 global using Granite.Toolkit.Core.Custodian;
+global using Granite.Toolkit.Core.Prerequisites;
+global using Granite.Toolkit.Core.Security;

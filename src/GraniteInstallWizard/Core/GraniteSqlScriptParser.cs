@@ -265,13 +265,8 @@ public static partial class GraniteSqlScriptParser
     /// release's Hotfix\Custodian.md carries a required UPDATE of the
     /// Custodian token this way, as documentation rather than a .sql file.
     /// </summary>
-    public static IReadOnlyList<string> ExtractMarkdownSqlBlocks(string markdown)
-    {
-        var blocks = new List<string>();
-        foreach (Match m in Regex.Matches(NormalizeLineEndings(markdown), @"```[ \t]*sql[ \t]*\n(?<body>.*?)```", RegexOptions.Singleline | RegexOptions.IgnoreCase))
-            blocks.Add(m.Groups["body"].Value);
-        return blocks;
-    }
+    /// <remarks>Shared with the Custodian token tool: see <see cref="MarkdownSql"/>.</remarks>
+    public static IReadOnlyList<string> ExtractMarkdownSqlBlocks(string markdown) => MarkdownSql.ExtractSqlBlocks(markdown);
 
     private static void Blank(StringBuilder sb, int start, int end)
     {

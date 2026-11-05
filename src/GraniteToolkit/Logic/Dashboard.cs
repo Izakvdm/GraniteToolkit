@@ -167,6 +167,7 @@ public static class Dashboard
                 ? new(id, "Already installed: " + string.Join(", ", s.NiFiServices.Select(n => $"service {n.ServiceName}{(n.IsRunning ? "" : " (not running)")}")), false)
                 : new(id, hasGranite ? "Not installed yet. Needs the four downloads (NiFi, JDK, NSSM, JDBC driver)." : "Needs a GraniteWMS database to import into.", false),
             ModuleId.Address => AddressTile(s),
+            ModuleId.Custodian => CustodianTile(s),
             ModuleId.DbSwitcher => new(id, hasGranite ? $"{Plural(s.Installs.Count, "install")} it can switch." : "Needs a local GraniteWMS install.", false),
             _ => new(id, "", false)
         };
@@ -210,6 +211,20 @@ public static class Dashboard
         RepositoryHealth.Failed => new("GraniteWMS", HealthState.Missing, "Custodian can't reach the process repository", check.Message),
         _ => new("GraniteWMS", HealthState.Info, "Custodian process repository", "Not checked: " + check.Message)
     };
+
+    private static ModuleStatus CustodianTile(ServerSnapshot s)
+    {
+        if (!s.Installs.Any(i => i.Apps.Any(a => a.Kind == GraniteAppKind.Custodian)))
+            return new(ModuleId.Custodian, s.Installs.Count == 0 ? "Needs a GraniteWMS install." : "No Custodian site found.", false);
+        var checks = s.CustodianRepositories.Values.ToList();
+        if (checks.Any(c => c.Health == RepositoryHealth.TokenRejected))
+            return new(ModuleId.Custodian, "GitHub refused Custodian's token. Apply a current Custodian.md from Granite here.", true);
+        if (checks.Any(c => c.Health == RepositoryHealth.Failed))
+            return new(ModuleId.Custodian, "Custodian can't reach the process repository. Apply a current Custodian.md, or recycle Custodian, here.", true);
+        if (checks.Count > 0 && checks.All(c => c.Health == RepositoryHealth.Connected))
+            return new(ModuleId.Custodian, "Custodian is connected to the process repository.", false);
+        return new(ModuleId.Custodian, "Custodian's repository connection wasn't checked. Open this to check it, apply a token or recycle Custodian.", false);
+    }
 
     private static int Severity(AddressHealth h) => h switch
     {

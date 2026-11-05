@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 ## What this is
-GraniteWMS Toolkit (Cradle Technology Services): one installer suite for GraniteWMS warehouse management servers. A dashboard (`GraniteToolkit.exe`) shows what's on the server and launches modules: Install Wizard, BI Deploy, NiFi Deploy, Address Tool, and DB Switcher (developer-only). Ships as one MSI plus a portable zip. Windows-only, runs as administrator. Security design is in `SECURITY.md`; `README.md` is the main reference, including the per-version changelog.
+GraniteWMS Toolkit (Cradle Technology Services): one installer suite for GraniteWMS warehouse management servers. A dashboard (`GraniteToolkit.exe`) shows what's on the server and launches modules: Install Wizard, BI Deploy, NiFi Deploy, Address Tool, Custodian Tool, and DB Switcher (developer-only). Ships as one MSI plus a portable zip. Windows-only, runs as administrator. Security design is in `SECURITY.md`; `README.md` is the main reference, including the per-version changelog.
 
 ## Stack
 - C# / .NET 8 (`net8.0-windows`), Windows Forms, nullable + implicit usings on.
@@ -13,7 +13,7 @@ GraniteWMS Toolkit (Cradle Technology Services): one installer suite for Granite
 - `src/Granite.Toolkit.Core`: shared logic (discovery, IIS, SQL instances, ProcessRunner, logging, signature and folder-ACL security, certificates, addressing, Custodian).
 - `src/Granite.Toolkit.UI`: shared WinForms wizard base class (`WizardStepControl`).
 - `src/GraniteToolkit`: dashboard/launcher (also holds the toolkit and MSI version).
-- `src/GraniteInstallWizard`, `GraniteBiDeployWizard`, `GraniteNiFiDeploy`, `GraniteAddressTool`, `GraniteDbSwitcher`: modules, each with `Core/` (logic), `UI/` step controls, `MainForm.cs`. NiFi Deploy embeds its SQL and NiFi flow in `Resources/` (that copy is the one to change, not `docs/NiFiDeploy`).
+- `src/GraniteInstallWizard`, `GraniteBiDeployWizard`, `GraniteNiFiDeploy`, `GraniteAddressTool`, `GraniteCustodianTool`, `GraniteDbSwitcher`: modules, each with `Core/` (logic), `UI/` step controls, `MainForm.cs`. NiFi Deploy embeds its SQL and NiFi flow in `Resources/` (that copy is the one to change, not `docs/NiFiDeploy`).
 - `tests/Harness.{Core,Launcher,DbSwitcher,InstallWizard,BiDeploy,NiFiDeploy}`.
 - `build/` (`Publish.ps1`, `Signing.psm1`, `Install-Local.ps1`, `signing.example.json`), `installer/`, root `*.cmd` wrappers.
 - `docs/`: manuals (docx/pdf), test pack, checksum instructions, per-module design notes (reference only; `docs/README.md` indexes them).
@@ -50,4 +50,4 @@ Harnesses exit non-zero on failure and print pass/fail counts.
 - Commit style: short imperative subject with area prefix (e.g. `Docs: ...`, `Versions: ...`, `NiFi Deploy: ...`).
 
 ## Current versions (as of 2026-11)
-Toolkit 0.3.5; Install Wizard 0.8.0; BI Deploy 1.6.1; NiFi Deploy 0.1.2; Address Tool 0.2.0 (check csproj); DB Switcher 0.1.1.
+Toolkit 0.4.0; Install Wizard 0.9.0; BI Deploy 1.6.1; NiFi Deploy 0.1.2; Address Tool 0.2.0 (check csproj); Custodian Tool 0.1.0; DB Switcher 0.1.1; shared core 0.3.0.

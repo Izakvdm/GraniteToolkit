@@ -179,5 +179,25 @@ Check(BiTaskParser.Parse("").Count == 0, "empty output");
     Check(!ModuleCatalog.All.Single(m => m.Id == ModuleId.Address).DeveloperOnly, "Change address ships to client servers");
 }
 
+// ---- Custodian token tile (toolkit 0.4.0) -------------------------------------------
+{
+    var custodianModule = ModuleCatalog.All.Single(m => m.Id == ModuleId.Custodian);
+    Check(custodianModule.ExeName == "GraniteCustodianTool.exe" && !custodianModule.DeveloperOnly, "Custodian token tool ships to client servers");
+    Check(Dashboard.CustodianRow(new RepositoryCheck(RepositoryHealth.TokenRejected, "Bad credentials")).Detail.Contains("Custodian token tool"), "rejected token: the row names the tool that fixes it");
+
+    var noGranite = new ServerSnapshot();
+    Check(!Dashboard.ForModule(ModuleId.Custodian, noGranite).Suggested && Dashboard.ForModule(ModuleId.Custodian, noGranite).Line.Contains("Needs a GraniteWMS install"), "no Granite: tile not suggested");
+    Check(Dashboard.ForModule(ModuleId.Custodian, noGranite with { Installs = new[] { partial } }).Line.Contains("No Custodian site"), "install without Custodian: says so");
+
+    IReadOnlyDictionary<string, RepositoryCheck> Repo(RepositoryHealth h) => new Dictionary<string, RepositoryCheck> { [full.RootFolder] = new RepositoryCheck(h, "x") };
+    var withCustodian = noGranite with { Installs = new[] { full } };
+    Check(Dashboard.ForModule(ModuleId.Custodian, withCustodian with { CustodianRepositories = Repo(RepositoryHealth.TokenRejected) }).Suggested, "rejected token: tile suggested");
+    Check(Dashboard.ForModule(ModuleId.Custodian, withCustodian with { CustodianRepositories = Repo(RepositoryHealth.Failed) }).Suggested, "repository unreachable: tile suggested");
+    var ok = Dashboard.ForModule(ModuleId.Custodian, withCustodian with { CustodianRepositories = Repo(RepositoryHealth.Connected) });
+    Check(!ok.Suggested && ok.Line.Contains("connected"), "connected: not suggested");
+    var unknown = Dashboard.ForModule(ModuleId.Custodian, withCustodian);
+    Check(!unknown.Suggested && unknown.Line.Contains("wasn't checked"), "not checked: not suggested, says so");
+}
+
 Console.WriteLine($"{passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

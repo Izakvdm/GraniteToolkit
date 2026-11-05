@@ -41,7 +41,6 @@
     <Compile Include="../../src/GraniteInstallWizard/Core/ReleaseSource.cs" Link="Core/ReleaseSource.cs" />
     <Compile Include="../../src/GraniteInstallWizard/Core/ReleaseLayout.cs" Link="Core/ReleaseLayout.cs" />
     <Compile Include="../../src/GraniteInstallWizard/Core/HotfixScripts.cs" Link="Core/HotfixScripts.cs" />
-    <Compile Include="../../src/GraniteInstallWizard/Core/CustodianToken.cs" Link="Core/CustodianToken.cs" />
     <Compile Include="../../src/GraniteInstallWizard/Core/ReportServerSetting.cs" Link="Core/ReportServerSetting.cs" />
     <Compile Include="../../src/GraniteInstallWizard/Core/PortPlanner.cs" Link="Core/PortPlanner.cs" />
     <Compile Include="../../src/GraniteInstallWizard/Core/AddOnConfig.cs" Link="Core/AddOnConfig.cs" />

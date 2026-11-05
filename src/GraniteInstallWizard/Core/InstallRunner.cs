@@ -228,6 +228,11 @@ public sealed class InstallRunner
         }
         catch (NotSupportedException ex) { errors.Add($"GraniteDatabase_Create.sql: {ex.Message}"); }
 
+        // Prerequisite installers: one that's needed but missing from the
+        // release (some V7.0 packages leave out the Hosting Bundle) used to
+        // stop the install halfway through stage 2 (v0.9.0).
+        errors.AddRange(PrerequisiteService.MissingInstallers(c));
+
         // IIS: existing sites and bound ports. On a server without IIS yet
         // there's nothing to clash with, but something else may already
         // listen on a port.

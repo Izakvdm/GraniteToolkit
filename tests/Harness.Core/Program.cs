@@ -188,5 +188,95 @@ Check(Enum.GetNames<LogLevel>().SequenceEqual(new[] { "Info", "Success", "Warnin
     Check(!ips.Contains("192.168.68.63") && ips.Contains("192.168.68.70"), "reissue: stale IP dropped, current IP added");
 }
 
+// ---- .NET release metadata (Hosting Bundle download, Install Wizard 0.9.0) ----
+{
+    // Trimmed from Microsoft's real 8.0 releases.json (2026-10-25): same keys, same nesting.
+    string hash33 = "0da4a03349a86a2e028b26f2d0ee705f556e59bf4821fa9432ef9a7b6608e0fcce225250829c92d58e14e57da0758cf564b4205d4f7c69a6079658e6ee0dea1e";
+    string meta = """
+        {
+          "channel-version": "8.0", "latest-release": "8.0.33", "latest-release-date": "2026-10-25", "latest-release-security": true,
+          "support-phase": "maintenance", "release-type": "lts", "eol-date": "2026-11-10",
+          "releases": [
+            { "release-date": "2026-10-25", "release-version": "8.0.33", "security": true,
+              "aspnetcore-runtime": { "version": "8.0.33", "files": [
+                { "name": "aspnetcore-runtime-win-x64.exe", "rid": "win-x64", "url": "https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/8.0.33/aspnetcore-runtime-8.0.33-win-x64.exe", "hash": "aa" },
+                { "name": "dotnet-hosting-win.exe", "rid": "", "url": "https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/8.0.33/dotnet-hosting-8.0.33-win.exe", "hash": "HASH33", "akams": "https://aka.ms/dotnetcore-8-0-windowshosting" } ] } },
+            { "release-date": "2026-09-09", "release-version": "8.0.32", "security": false,
+              "aspnetcore-runtime": { "version": "8.0.32", "files": [
+                { "name": "dotnet-hosting-win.exe", "rid": "", "url": "https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/8.0.32/dotnet-hosting-8.0.32-win.exe", "hash": "HASH33" } ] } }
+          ]
+        }
+        """.Replace("HASH33", hash33);
+    var hb = DotNetReleaseMetadata.LatestHostingBundle(meta, 8);
+    Check(hb.Version == "8.0.33" && hb.FileName == "dotnet-hosting-8.0.33-win.exe", "latest Hosting Bundle picked by latest-release, not list order luck");
+    Check(hb.Sha512 == hash33 && hb.Security && hb.ReleaseDate == new DateOnly(2026, 10, 25) && hb.EndOfLife == new DateOnly(2026, 11, 10), "hash, security flag, dates read");
+    Check(DotNetReleaseMetadata.InstallerPattern(8) == "dotnet-hosting-8.*-win.exe" &&
+          System.Text.RegularExpressions.Regex.IsMatch(hb.FileName, "^dotnet-hosting-8\\..*-win\\.exe$"), "downloaded name matches the pattern the wizard looks for");
+    Check(DotNetReleaseMetadata.MetadataUrl(8).ToString() == "https://builds.dotnet.microsoft.com/dotnet/release-metadata/8.0/releases.json", "metadata from Microsoft's official address");
+
+    bool Refused(string json, int major = 8)
+    {
+        try { DotNetReleaseMetadata.LatestHostingBundle(json, major); return false; } catch (InvalidDataException) { return true; }
+    }
+    Check(Refused(meta, 6), "8.0 metadata refused when 6.0 was asked for");
+    Check(Refused(meta.Replace("https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/8.0.33/dotnet-hosting", "http://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/8.0.33/dotnet-hosting")), "plain http download refused");
+    Check(Refused(meta.Replace("https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/8.0.33/dotnet-hosting", "https://evil.example.com/dotnet-hosting")), "non-Microsoft host refused");
+    Check(Refused(meta.Replace("https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/8.0.33/dotnet-hosting", "https://builds.dotnet.microsoft.com.evil.example/dotnet-hosting")), "look-alike host refused");
+    Check(Refused(meta.Replace("8.0.33-win.exe\", \"hash\": \"" + hash33, "8.0.33-win.exe\", \"hash\": \"abc")), "a hash that isn't SHA-512 refused");
+    Check(Refused(meta.Replace("dotnet-hosting-8.0.33-win.exe", "evil.exe")), "unexpected file name refused");
+    Check(Refused(meta.Replace("dotnet-hosting-8.0.33-win.exe", "..%2Fdotnet-hosting-8.0.33-win.exe")), "a file name with a path in it refused");
+    Check(Refused(meta.Replace("\"latest-release\": \"8.0.33\"", "\"latest-release\": \"8.0.99\"")), "latest release missing from the list: refused, not an older one");
+    Check(Refused("not json") && Refused("[]"), "garbage refused");
+
+    Check(DotNetReleaseMetadata.IsTrustedDownload(new Uri("https://download.visualstudio.microsoft.com/download/pr/x/dotnet-hosting-8.0.1-win.exe")), "older releases' host trusted");
+    Check(!DotNetReleaseMetadata.IsTrustedDownload(new Uri("https://builds.dotnet.microsoft.com:8443/x.exe")), "non-default port refused");
+    Check(!DotNetReleaseMetadata.IsTrustedDownload(new Uri("https://user@builds.dotnet.microsoft.com/x.exe")), "user info refused");
+
+    byte[] digest = Convert.FromHexString(hash33);
+    Check(DotNetReleaseMetadata.HashMatches(digest, hash33) && DotNetReleaseMetadata.HashMatches(digest, hash33.ToUpperInvariant()), "hash compare, any case");
+    digest[0] ^= 1;
+    Check(!DotNetReleaseMetadata.HashMatches(digest, hash33) && !DotNetReleaseMetadata.HashMatches(digest, "zz"), "one changed bit, or a bad hex string: no match");
+
+    Check(DotNetReleaseMetadata.IsMicrosoftSigner("CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"), "Microsoft's code signing subject accepted");
+    Check(!DotNetReleaseMetadata.IsMicrosoftSigner("CN=Microsoft Corporation Fake, O=Evil Ltd, C=US"), "look-alike signer refused");
+    Check(!DotNetReleaseMetadata.IsMicrosoftSigner("CN=Microsoft Corporation, O=Someone Else") && !DotNetReleaseMetadata.IsMicrosoftSigner(null), "CN alone isn't enough; no signer refused");
+
+    Check(DotNetReleaseMetadata.Describe(hb, new DateOnly(2026, 11, 5)).Contains("support for .NET 8 ends 2026-11-10"), "end of support close: said");
+    Check(DotNetReleaseMetadata.Describe(hb, new DateOnly(2026, 12, 1)).Contains("ended support for .NET 8"), "end of support passed: said");
+    Check(!DotNetReleaseMetadata.Describe(hb, new DateOnly(2025, 1, 1)).Contains("Note"), "end of support far off: not mentioned");
+
+    // Optional: the real file, e.g. dotnet run -- /path/to/releases.json
+    string? real = args.FirstOrDefault(a => a.EndsWith("releases.json", StringComparison.OrdinalIgnoreCase) && File.Exists(a));
+    if (real is not null)
+    {
+        var r = DotNetReleaseMetadata.LatestHostingBundle(File.ReadAllText(real), 8);
+        Console.WriteLine($"  real metadata: {r.FileName}, {r.Url.Host}, released {r.ReleaseDate}");
+        Check(r.FileName.StartsWith("dotnet-hosting-8.") && r.Sha512.Length == 128, "Microsoft's real releases.json parses");
+    }
+}
+
+// ---- Custodian token (shared by the Install Wizard and the Custodian token tool) ----
+{
+    string fakeToken = Convert.ToBase64String(Enumerable.Range(0, 192).Select(i => (byte)(i * 7)).ToArray());
+    string fakeKey = Convert.ToBase64String(Enumerable.Range(0, 16).Select(i => (byte)(i + 1)).ToArray());
+    string md = $"# Custodian\r\n\r\n```sql\r\nUPDATE SystemSettings SET Value = '{fakeToken}', EncryptionKey = '{fakeKey}', Version = 7 WHERE [Key] = 'Token' AND Application = 'Granite.Custodian'\r\n```\r\n";
+    Check(MarkdownSql.ExtractSqlBlocks(md).Count == 1, "CRLF markdown: sql block found");
+    Check(CustodianToken.Parse(md, "t").Version == 7, "token parses from Core");
+    Check(CustodianToken.OtherSettingKeys(md).Count == 0, "token-only file: nothing else to report");
+    string mdRepo = md + "\n```sql\nUPDATE SystemSettings SET Value = 'abc' WHERE [Key] = N'Repo_id' AND Application = 'Granite.Custodian'\n```\n";
+    Check(CustodianToken.OtherSettingKeys(mdRepo).SequenceEqual(new[] { "Repo_id" }), "a Repo_id change is named, not silently skipped");
+    Check(CustodianToken.Parse(mdRepo, "t").Token == fakeToken, "the token is still read when other settings are in the file");
+    Check(!CustodianToken.ReadSql.Contains("SELECT [Value]") && !CustodianToken.ReadSql.Contains("[EncryptionKey]") && CustodianToken.ReadSql.Contains("HasValue"), "status query never reads the token or key back");
+    Check(CustodianToken.ToolAuditUser != CustodianToken.AuditUser, "the tool and the wizard sign the row differently");
+
+    // Custodian's connection string, read the way ASP.NET Core does (V7's Custodian uses Server=/Database= keywords).
+    byte[] Json(string text) => System.Text.Encoding.UTF8.GetBytes(text);
+    string v7 = "﻿{\n  // comment\n  \"connectionStrings\": { \"Connection\": \"Server=EAIR-SQL-01;Database=GraniteDatabase;User Id=Granite;Password=p;w'd\\\"x;\", },\n  \"Other\": 1\n}";
+    Check(Granite.Toolkit.Core.Json.AppSettingsReader.ConnectionString(Json(v7), "CONNECTION") == "Server=EAIR-SQL-01;Database=GraniteDatabase;User Id=Granite;Password=p;w'd\"x;", "connection string read: BOM, comments, trailing comma, any case");
+    Check(Granite.Toolkit.Core.Json.AppSettingsReader.ConnectionString(Json("{\"ConnectionStrings\":{\"CONNECTION\":\"\"}}"), "CONNECTION") is null, "empty connection string: null");
+    Check(Granite.Toolkit.Core.Json.AppSettingsReader.ConnectionString(Json("{\"ConnectionStrings\":{}}"), "CONNECTION") is null, "missing: null");
+    Check(Granite.Toolkit.Core.Json.AppSettingsReader.ConnectionString(Json("not json"), "CONNECTION") is null, "broken file: null, no throw");
+}
+
 Console.WriteLine($"{passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

@@ -72,8 +72,8 @@ public static class CustodianRepository
 
     /// <summary>The advice that goes with a rejected token.</summary>
     public const string TokenAdvice =
-        "GitHub refused Custodian's token, so the process catalogue stays empty. Get a current Custodian.md (token and Repo_id) from Granite, " +
-        "run it against the Granite database, then recycle the Custodian app pool.";
+        "GitHub refused Custodian's token, so the process catalogue stays empty. Get a current Custodian.md from Granite and apply it with " +
+        "the toolkit's Custodian token tool, which also recycles the Custodian app pool (Custodian only reads the token when it starts).";
 
     /// <summary>Asks Custodian. Never throws for network trouble: that comes back as Unknown.</summary>
     public static async Task<RepositoryCheck> CheckAsync(HttpClient http, string custodianBaseUrl, CancellationToken token)

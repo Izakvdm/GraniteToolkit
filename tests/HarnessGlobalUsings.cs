@@ -5,3 +5,5 @@ global using Granite.Toolkit.Core.Discovery;
 global using Granite.Toolkit.Core.Iis;
 global using Granite.Toolkit.Core.Logging;
 global using Granite.Toolkit.Core.Custodian;
+global using Granite.Toolkit.Core.Sql;
+global using Granite.Toolkit.Core.Prerequisites;

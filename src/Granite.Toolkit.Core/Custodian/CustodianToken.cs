@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
+using Granite.Toolkit.Core.Sql;
 
-namespace GraniteInstallWizard.Core;
+namespace Granite.Toolkit.Core.Custodian;
 
 /// <summary>The three values Custodian.md sets on the Token row.</summary>
 /// <param name="Token">The encrypted token (base64).</param>
@@ -82,7 +83,7 @@ public static class CustodianToken
     /// </summary>
     public static CustodianTokenValues Parse(string markdown, string sourceLabel)
     {
-        var blocks = GraniteSqlScriptParser.ExtractMarkdownSqlBlocks(markdown);
+        var blocks = MarkdownSql.ExtractSqlBlocks(markdown);
         string? sql = blocks.FirstOrDefault(b =>
             b.Contains("SystemSettings", StringComparison.OrdinalIgnoreCase) &&
             Regex.IsMatch(b, @"'Token'", RegexOptions.IgnoreCase));
@@ -127,6 +128,47 @@ public static class CustodianToken
         : updated > 0 ? $"Custodian token set ({updated} Token setting{(updated == 1 ? "" : "s")} updated)."
         : found > 0 && !overwrite ? "Custodian token already set in this existing database; left as it is."
         : "Custodian token: nothing changed.";
+
+    /// <summary>The AuditUser the toolkit's Custodian token tool writes on the row.</summary>
+    public const string ToolAuditUser = "GRANITETOOLKIT";
+
+    /// <summary>Largest Custodian.md accepted. Real ones are about 1 KB; anything far bigger isn't one.</summary>
+    public const long MaxFileBytes = 256 * 1024;
+
+    /// <summary>
+    /// What the database holds now: one row per application name found.
+    /// Read-only and parameter-free. The token itself is never read back,
+    /// only whether there is one.
+    /// </summary>
+    public const string ReadSql = """
+        SELECT [Application], [Version], [AuditUser], [AuditDate],
+               CAST(CASE WHEN ISNULL(CAST([Value] AS nvarchar(max)), N'') = N'' THEN 0 ELSE 1 END AS bit) AS HasValue
+        FROM [dbo].[SystemSettings]
+        WHERE [Key] = N'Token' AND [Application] IN (N'GRANITECUSTODIAN', N'Granite.Custodian');
+        """;
+
+    private static readonly Regex KeyNamePattern = new(@"\[?\bKey\]?\s*=\s*N?'(?<k>[^']*)'", RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// SystemSettings keys the file's SQL touches other than Token (a
+    /// Repo_id, say). Only the token is ever applied, so these are named in
+    /// the log instead of being silently ignored. Pure.
+    /// </summary>
+    public static IReadOnlyList<string> OtherSettingKeys(string markdown)
+    {
+        var keys = new List<string>();
+        foreach (string block in MarkdownSql.ExtractSqlBlocks(markdown))
+        {
+            foreach (Match m in KeyNamePattern.Matches(block))
+            {
+                string key = m.Groups["k"].Value.Trim();
+                if (key.Length > 0 && !key.Equals("Token", StringComparison.OrdinalIgnoreCase) &&
+                    !keys.Contains(key, StringComparer.OrdinalIgnoreCase))
+                    keys.Add(key);
+            }
+        }
+        return keys;
+    }
 
     private static bool IsBase64(string s, int minBytes)
     {

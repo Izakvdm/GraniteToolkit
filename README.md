@@ -19,7 +19,9 @@ Security design and the release checklist are in [SECURITY.md](SECURITY.md).
 | `src/GraniteToolkit` | The dashboard and launcher, `GraniteToolkit.exe` |
 | `src/Granite.Toolkit.Core` | Shared code: processes, logging, IIS commands, SQL instance discovery, Granite install discovery, prerequisite checks, signature and folder security |
 | `src/Granite.Toolkit.UI` | Shared Windows Forms wizard base class |
-| `src/GraniteInstallWizard` | Core stack installer, v0.7.0 |
+| `src/GraniteInstallWizard` | Core stack installer, v0.9.0 |
+| `src/GraniteAddressTool` | Change server address, v0.2.0 |
+| `src/GraniteCustodianTool` | Custodian token: applies a Custodian.md and recycles Custodian, v0.1.0 |
 | `src/GraniteBiDeployWizard` | BI deployment wizard, v1.6.1 |
 | `src/GraniteNiFiDeploy` | NiFi Deploy: Apache NiFi and the Granite CSV import, v0.1.0 |
 | `src/GraniteDbSwitcher` | Developer tool, v0.1.1 |
@@ -106,6 +108,13 @@ Package versions are all in `Directory.Packages.props`. Module versions stay in 
 
 ## Changes in this version
 
+**0.4.0** (2026-11-05, after the first client install at EAIR)
+- **New module: Custodian token** (`GraniteCustodianTool.exe`, v0.1.0). Pick the install and a Custodian.md from Granite; it shows the token the database holds now (version, who set it, when) and whether Custodian reaches its process repository, then applies the token and recycles the Custodian app pool in one go. Custodian only reads the token when it starts, so running Custodian.md in SSMS without recycling the pool looked like a bad token. The file's SQL is never run: the same checked, parameterised insert-or-update as the Install Wizard, which also works when the database has no Token row (Custodian.md's own UPDATE silently changes nothing then). It connects with Custodian's own SQL login, or the operator's Windows account if ticked. "Recycle Custodian only" covers a token someone already ran by hand. After a recycle it waits up to a minute for Custodian and says plainly whether the repository connected, GitHub refused the token, or the server can't reach GitHub. The dashboard has a tile for it, suggested when the Custodian check fails, and the red Custodian row now points to it.
+- **Install Wizard 0.9.0: a release without the Hosting Bundle no longer stops the install halfway.** EAIR's V7.0 package had no `GraniteScaffold\Prerequisites\.NET` folder, and the dry run only found out in stage 2. Now Step 2 lists which installer each missing prerequisite will use and, when the release has no Hosting Bundle, offers **Download from Microsoft**: it reads Microsoft's .NET release metadata, downloads the current Hosting Bundle (8.0.33 today) into `C:\ProgramData\Granite Install Wizard\Prerequisites\.NET`, and keeps it only if its SHA-512 matches Microsoft's and its signature is Microsoft's. Step 2 won't move on while an installer is missing, and pre-flight checks the same thing, so nothing is changed before the gap is found. A server with no internet can have the file copied into that folder by hand.
+- **Install Wizard 0.9.0: prerequisite installers must be signed by Microsoft.** URL Rewrite and the Hosting Bundle, from the release or downloaded, run only after Windows verifies a Microsoft Corporation signature.
+- Shared core 0.3.0: `CustodianToken` moved to `Granite.Toolkit.Core.Custodian` (shared by the wizard and the new tool); `MarkdownSql`, `AppSettingsReader`, `DotNetReleaseMetadata` and `HostingBundleDownloader` are new. Harnesses: Core 127/0, Launcher 79/0, Install Wizard 255/1 against a trimmed V6.0 (the one failure is the Telemetry ports check, which needs the full release's Telemetry files and fails the same way before these changes).
+- Note: Microsoft's support for .NET 8, which every Granite V6.0 and V7.0 app runs on, ends on 2026-11-10. Step 2 says so when it downloads the Hosting Bundle.
+
 **0.3.5** (2026-10-27, build for Craig)
 - **Install Wizard 0.8.0: add-ons.** A new Add-ons step (all on by default) installs the Granite Scheduler (IIS site, 40093), label printing as ZPL (IIS site, 40092) or BarTender (Windows service for the chosen BarTender build, HTTP 40092), and Telemetry (Elasticsearch and the Jaeger collector and UI as Windows services, all on 127.0.0.1). Web Desktop, Process App and every app's telemetry are pointed at them. Process App now defaults to port 40086. The wizard has seven steps.
 
@@ -158,6 +167,9 @@ Package versions are all in `Directory.Packages.props`. Module versions stay in 
 5. Once you have a certificate, do a signed build and check the MSI's Digital Signatures tab, the dashboard's "Signed by" badge, and that a module replaced with an unsigned copy is refused.
 
 6. NiFi Deploy on a Windows test server with a Granite database: run all four steps, then check the service in services.msc (automatic, LocalSystem), that `C:\nifi` and `C:\GraniteImport` show only Administrators and SYSTEM (plus the drop account on Inbound), that `https://localhost:8443/nifi` shows the Granite CSV Import flow running, and that a sample CSV dropped into `Inbound\MasterItem` shows SUCCESS in `dbo.Custom_NiFiImportLog`. Then stop SQL Server's TCP/IP and run it again on a fresh folder and service name to see the "couldn't connect" follow-up, and make step 4 fail (stop the service mid-start) to check the roll-back.
+
+7. **0.4.0, Custodian token:** on a server with Granite, open the tool from the dashboard, check it shows the token version and "Connected", then use "Recycle Custodian only" and confirm Web Desktop's Ctrl+Shift+X still opens the repository. Apply a current Custodian.md once with Custodian's login and once with "Connect with my Windows account" ticked. Check `C:\ProgramData\Granite Toolkit\Logs\custodian-*.log` holds no token, key or password.
+8. **0.4.0, Hosting Bundle download:** with a release whose `GraniteScaffold\Prerequisites\.NET` is removed, on a server without the Hosting Bundle, check Step 2 shows the installer as missing, won't go on, and that "Download from Microsoft" fetches and verifies it (and that it then installs in Step 7). Then try it with no internet to see the "copy it in by hand" message. Check the signature check passes for the release's own `rewrite_amd64_en-US.msi` and Hosting Bundle (Windows' WinVerifyTrust on an MSI and a WiX bundle).
 
 ## Next
 
