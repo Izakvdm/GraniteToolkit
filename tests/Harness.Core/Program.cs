@@ -278,5 +278,37 @@ Check(Enum.GetNames<LogLevel>().SequenceEqual(new[] { "Info", "Success", "Warnin
     Check(Granite.Toolkit.Core.Json.AppSettingsReader.ConnectionString(Json("not json"), "CONNECTION") is null, "broken file: null, no throw");
 }
 
+// ---- App pool account (Install Wizard 0.10.0) ----
+{
+    Check(IisCommands.AddAppPool("P").Last() == "/processModel.identityType:ApplicationPoolIdentity" && IisCommands.AddAppPool("P").Length == 7,
+        "no account: ApplicationPoolIdentity, as before, and no user or password switch");
+    var add = IisCommands.AddAppPool("Granite Business API", @"ACME\svc granite", "p w;\"d");
+    Check(add.Contains("/processModel.identityType:SpecificUser") && add.Contains(@"/processModel.userName:ACME\svc granite") && add.Contains("/processModel.password:p w;\"d"),
+        "account: SpecificUser, name and password each one whole argument");
+    Check(add.Contains("/managedRuntimeVersion:") && add.Contains("/startMode:AlwaysRunning") && add[2] == "/name:Granite Business API", "account: the other pool settings are unchanged");
+    var set = IisCommands.ConfigureAppPool("P", @"ACME\gmsa$", "");
+    Check(set[0] == "set" && set.Contains(@"/processModel.userName:ACME\gmsa$") && set.Last() == "/processModel.password:", "managed service account: empty password switch clears any older one");
+    Check(IisCommands.ConfigureAppPool("P", "  ").Last().EndsWith("ApplicationPoolIdentity"), "blank account counts as none");
+    var red = IisCommands.Redact(add);
+    Check(!string.Join(" ", red).Contains("p w") && red.Contains("/processModel.password:********") && red.Length == add.Length, "Redact hides the password for the log and keeps everything else");
+    Check(IisCommands.Redact(set).SequenceEqual(set), "Redact leaves an empty password switch alone");
+    Check(IisCommands.GrantFolderModify(@"C:\G\X", "Pool")[2] == @"IIS AppPool\Pool:(OI)(CI)M", "icacls: pool identity when there is no account");
+    Check(IisCommands.GrantFolderModify(@"C:\G\X", "Pool", @"ACME\svc")[2] == @"ACME\svc:(OI)(CI)M", "icacls: the account when there is one");
+    Check(IisCommands.AddToIisUsers(@"ACME\svc").SequenceEqual(new[] { "localgroup", "IIS_IUSRS", @"ACME\svc", "/add" }), "net localgroup IIS_IUSRS /add");
+
+    Check(AppPoolAccount.Normalize(@" .\granite ", "SRV01") == @"SRV01\granite", @".\user becomes MACHINE\user");
+    Check(AppPoolAccount.Normalize(@"ACME\svc", "SRV01") == @"ACME\svc" && AppPoolAccount.Normalize("svc@acme.local", "SRV01") == "svc@acme.local", @"DOMAIN\user and user@domain kept");
+    Check(AppPoolAccount.UserPart(@"ACME\svc") == "svc" && AppPoolAccount.DomainPart(@"ACME\svc") == "ACME" && AppPoolAccount.DomainPart("svc@acme.local") is null, "user and domain parts");
+    Check(AppPoolAccount.IsManagedServiceAccount(@"ACME\gmsa$") && !AppPoolAccount.IsManagedServiceAccount(@"ACME\svc") && !AppPoolAccount.IsManagedServiceAccount("gmsa$"), "managed service account: DOMAIN\\name$ only");
+    Check(AppPoolAccount.Problems(false, "", "").Count == 0, "option off: nothing to check");
+    Check(AppPoolAccount.Problems(true, " ", "x").Count == 1, "option on, no account: refused");
+    Check(AppPoolAccount.Problems(true, "svc", "x").Single().Contains(@"DOMAIN\svc"), "bare name refused (local or domain is never guessed)");
+    Check(AppPoolAccount.Problems(true, @"ACME\svc", "").Single().Contains("password"), "ordinary account needs a password");
+    Check(AppPoolAccount.Problems(true, @"ACME\svc", "x").Count == 0 && AppPoolAccount.Problems(true, @".\svc", "x").Count == 0 && AppPoolAccount.Problems(true, "svc@acme.local", "x").Count == 0, "the three accepted forms");
+    Check(AppPoolAccount.Problems(true, @"ACME\gmsa$", "").Count == 0, "managed service account needs no password");
+    Check(AppPoolAccount.Problems(true, @"ACME\", "x").Count == 1 && AppPoolAccount.Problems(true, @"\svc", "x").Count == 1 && AppPoolAccount.Problems(true, @"A\B\c", "x").Count == 1, "malformed names refused");
+    Check(AppPoolAccount.Problems(true, @"ACME\sv:c", "x").Count == 1 && AppPoolAccount.Problems(true, "ACME\\sv\"c", "x").Count == 1, "characters Windows doesn't allow refused");
+}
+
 Console.WriteLine($"{passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

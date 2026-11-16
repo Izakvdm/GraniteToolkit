@@ -179,6 +179,32 @@ public sealed class InstallContext
     /// </summary>
     public bool InstallAlongside { get; set; }
 
+    /// <summary>
+    /// Opt-in (v0.10.0): every app pool runs as one Windows account
+    /// (<see cref="AppPoolUser"/>) instead of its own ApplicationPoolIdentity,
+    /// for sites whose policy or network access calls for a named service
+    /// account. Off by default: ApplicationPoolIdentity has the fewest
+    /// rights and no password to look after.
+    /// </summary>
+    public bool UseAppPoolAccount { get; set; }
+
+    /// <summary>DOMAIN\user, .\user or user@domain, as typed. Saved in a profile.</summary>
+    public string AppPoolUser { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Handed to IIS (which encrypts it in applicationHost.config) and kept
+    /// nowhere else: never saved in a profile, masked in the log. Empty for
+    /// a group managed service account.
+    /// </summary>
+    public string AppPoolPassword { get; set; } = string.Empty;
+
+    /// <summary>The account the pools run as, in the form IIS gets it, or null for ApplicationPoolIdentity.</summary>
+    public string? AppPoolAccountName =>
+        UseAppPoolAccount && !string.IsNullOrWhiteSpace(AppPoolUser) ? AppPoolAccount.Normalize(AppPoolUser, Environment.MachineName) : null;
+
+    /// <summary>For the review, the log and the summary.</summary>
+    public string AppPoolIdentityText => AppPoolAccountName ?? "ApplicationPoolIdentity (each pool its own)";
+
     // ----- Step 6: certificate --------------------------------------------------
     public CertificateMode CertMode { get; set; } = CertificateMode.CreateSelfSigned;
     public string CertFriendlyName { get; set; } = "Granite WMS";

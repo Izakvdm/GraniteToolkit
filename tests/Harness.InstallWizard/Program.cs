@@ -242,6 +242,19 @@ ctx.DropExistingDatabase = true;
 string json = InstallProfile.From(ctx, "v0.2.0").ToJson();
 Check(!json.Contains("p@ss") && !json.Contains("sa-secret"), "profile holds no passwords");
 Check(!json.Contains("DropExistingDatabase"), "profile never carries \"drop the database\"");
+
+// App pool account (v0.10.0): the name is saved, the password never is.
+var poolCtx = new InstallContext { UseAppPoolAccount = true, AppPoolUser = @".\svc_granite", AppPoolPassword = "pool-secret-1" };
+Check(new InstallContext().AppPoolAccountName is null && new InstallContext { AppPoolUser = @"ACME\svc" }.AppPoolAccountName is null, "app pools default to ApplicationPoolIdentity; a name alone doesn't switch the option on");
+Check(poolCtx.AppPoolAccountName == Environment.MachineName + @"\svc_granite", @".\user becomes MACHINE\user for IIS");
+string poolJson = InstallProfile.From(poolCtx, "v0.10.0").ToJson();
+Check(!poolJson.Contains("pool-secret-1") && !poolJson.Contains("AppPoolPassword"), "profile never carries the app pool account's password");
+var poolBack = new InstallContext { AppPoolPassword = "typed-again" };
+InstallProfile.FromJson(poolJson).ApplyTo(poolBack);
+Check(poolBack.UseAppPoolAccount && poolBack.AppPoolUser == @".\svc_granite" && poolBack.AppPoolPassword == "typed-again", "profile round-trips the app pool account and leaves the password alone");
+var poolOld = new InstallContext { UseAppPoolAccount = true, AppPoolUser = @"ACME\svc" };
+InstallProfile.FromJson("{\"SqlServer\":\"OLD\"}").ApplyTo(poolOld);
+Check(poolOld.UseAppPoolAccount && poolOld.AppPoolUser == @"ACME\svc", "a profile from before v0.10.0 leaves the app pool account as it is");
 Check(json.Contains("\"SqlAuth\": \"Windows\""), "enums saved by name");
 var restored = new InstallContext();
 InstallProfile.FromJson(json).ApplyTo(restored);

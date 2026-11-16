@@ -56,6 +56,11 @@ public sealed class InstallProfile
     public bool OpenFirewall { get; set; }
     public bool InstallAlongside { get; set; }
 
+    // App pool account (v0.10.0). Nullable for profiles from older wizards.
+    // The account's password is deliberately not saved.
+    public bool? UseAppPoolAccount { get; set; }
+    public string? AppPoolUser { get; set; }
+
     public CertificateMode CertMode { get; set; }
     public string CertFriendlyName { get; set; } = string.Empty;
     public List<string> CertDnsNames { get; set; } = new();
@@ -101,6 +106,8 @@ public sealed class InstallProfile
         Sites = c.Sites.ToDictionary(kv => kv.Key, kv => new SiteSettings { Enabled = kv.Value.Enabled, SiteName = kv.Value.SiteName, Port = kv.Value.Port }),
         OpenFirewall = c.OpenFirewall,
         InstallAlongside = c.InstallAlongside,
+        UseAppPoolAccount = c.UseAppPoolAccount,
+        AppPoolUser = c.AppPoolUser,
         CertMode = c.CertMode,
         CertFriendlyName = c.CertFriendlyName,
         CertDnsNames = c.CertDnsNames.ToList(),
@@ -148,6 +155,8 @@ public sealed class InstallProfile
             c.Sites[key].Port = s.Port;
         }
         c.OpenFirewall = OpenFirewall;
+        if (UseAppPoolAccount is { } usePoolAccount) c.UseAppPoolAccount = usePoolAccount;
+        if (AppPoolUser is not null) c.AppPoolUser = AppPoolUser;
         c.CertMode = CertMode;
         if (!string.IsNullOrWhiteSpace(CertFriendlyName)) c.CertFriendlyName = CertFriendlyName;
         c.CertDnsNames = CertDnsNames.ToList();

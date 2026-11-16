@@ -60,25 +60,61 @@ public static class IisCommands
     /// AlwaysRunning plus idleTimeout 0 stops the pool unloading after 20
     /// idle minutes, which scanners notice as a slow first scan each morning.
     /// </summary>
-    public static string[] AddAppPool(string pool) => new[]
+    /// <remarks>
+    /// With no <paramref name="account"/> the pool runs as its own
+    /// ApplicationPoolIdentity. With one (v0.10.0) it runs as that Windows
+    /// account; see <see cref="PoolIdentity"/>.
+    /// </remarks>
+    public static string[] AddAppPool(string pool, string? account = null, string? password = null) => new[]
     {
         "add", "apppool",
         $"/name:{pool}",
         "/managedRuntimeVersion:",
         "/startMode:AlwaysRunning",
-        "/processModel.idleTimeout:00:00:00",
-        "/processModel.identityType:ApplicationPoolIdentity"
-    };
+        "/processModel.idleTimeout:00:00:00"
+    }.Concat(PoolIdentity(account, password)).ToArray();
 
     /// <summary>Re-applies the pool settings to a pool that already existed.</summary>
-    public static string[] ConfigureAppPool(string pool) => new[]
+    public static string[] ConfigureAppPool(string pool, string? account = null, string? password = null) => new[]
     {
         "set", "apppool", pool,
         "/managedRuntimeVersion:",
         "/startMode:AlwaysRunning",
-        "/processModel.idleTimeout:00:00:00",
-        "/processModel.identityType:ApplicationPoolIdentity"
-    };
+        "/processModel.idleTimeout:00:00:00"
+    }.Concat(PoolIdentity(account, password)).ToArray();
+
+    /// <summary>appcmd's switch for the pool account's password. <see cref="Redact"/> hides its value.</summary>
+    public const string PoolPasswordSwitch = "/processModel.password:";
+
+    /// <summary>
+    /// The pool's identity switches. A specific account always gets a
+    /// password switch too, empty for a group managed service account, so a
+    /// reconfigured pool never keeps an older account's password. IIS
+    /// encrypts the password in applicationHost.config; the wizard never
+    /// writes it anywhere else.
+    /// </summary>
+    public static string[] PoolIdentity(string? account, string? password) =>
+        string.IsNullOrWhiteSpace(account)
+            ? new[] { "/processModel.identityType:ApplicationPoolIdentity" }
+            : new[]
+            {
+                "/processModel.identityType:SpecificUser",
+                $"/processModel.userName:{account.Trim()}",
+                PoolPasswordSwitch + (password ?? string.Empty)
+            };
+
+    /// <summary>The same arguments with any pool password replaced by ********, for the log.</summary>
+    public static string[] Redact(IEnumerable<string> arguments) =>
+        arguments.Select(a => a.StartsWith(PoolPasswordSwitch, StringComparison.OrdinalIgnoreCase) && a.Length > PoolPasswordSwitch.Length
+            ? PoolPasswordSwitch + "********"
+            : a).ToArray();
+
+    /// <summary>
+    /// net.exe arguments that add the pool account to IIS_IUSRS. Membership
+    /// is what gives a custom account "Log on as a batch job" on a default
+    /// server, which IIS needs to start the pool's worker process.
+    /// </summary>
+    public static string[] AddToIisUsers(string account) => new[] { "localgroup", "IIS_IUSRS", account, "/add" };
 
     /// <summary>
     /// Explicit /id avoids IIS picking one itself (the WebAdministration
@@ -172,9 +208,10 @@ public static class IisCommands
     /// every file: NLog and the ASP.NET Core stdout log write under the app
     /// folder, and ApplicationPoolIdentity has no write access there by default.
     /// </summary>
-    public static string[] GrantFolderModify(string path, string pool) => new[]
+    /// <remarks>With an <paramref name="account"/> (a pool running as a specific Windows account) the rights go to that account instead.</remarks>
+    public static string[] GrantFolderModify(string path, string pool, string? account = null) => new[]
     {
-        path, "/grant", $"IIS AppPool\\{pool}:(OI)(CI)M", "/Q"
+        path, "/grant", $"{(string.IsNullOrWhiteSpace(account) ? $"IIS AppPool\\{pool}" : account.Trim())}:(OI)(CI)M", "/Q"
     };
 
     public static string[] AddFirewallRule(string ruleName, int port) => new[]

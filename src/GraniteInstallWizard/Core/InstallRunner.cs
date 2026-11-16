@@ -58,7 +58,7 @@ public sealed class InstallRunner
     /// <summary>Replaces every password the wizard knows with ********, for the log and error text.</summary>
     public static string Mask(string text, InstallContext c)
     {
-        foreach (string secret in new[] { c.AppPassword, c.SqlAdminPassword })
+        foreach (string secret in new[] { c.AppPassword, c.SqlAdminPassword, c.AppPoolPassword })
             if (!string.IsNullOrEmpty(secret) && secret.Length >= 4)
                 text = text.Replace(secret, "********", StringComparison.Ordinal);
         return text;
@@ -192,6 +192,24 @@ public sealed class InstallRunner
         if (ports.Distinct().Count() != ports.Count) errors.Add("Two components are set to the same port.");
         if (c.InstallBarTender && string.IsNullOrWhiteSpace(c.PublicHost))
             errors.Add("BarTender label printing needs the server address from the Websites step.");
+
+        // App pool account (v0.10.0): the name resolves and the password is
+        // right, checked here so a typo doesn't surface as stopped app pools
+        // after everything else is installed.
+        var accountProblems = AppPoolAccount.Problems(c.UseAppPoolAccount, c.AppPoolUser, c.AppPoolPassword);
+        errors.AddRange(accountProblems);
+        if (accountProblems.Count == 0 && c.AppPoolAccountName is string poolAccount && OperatingSystem.IsWindows())
+        {
+            if (!WindowsLogon.AccountExists(poolAccount, out string accountError)) errors.Add(accountError);
+            else if (AppPoolAccount.IsManagedServiceAccount(poolAccount))
+                Log(LogLevel.Info, $"App pools will run as the managed service account {poolAccount} (no password). This server must be allowed to retrieve its password in Active Directory.");
+            else
+            {
+                var (passwordOk, passwordMessage) = WindowsLogon.CheckPassword(poolAccount, c.AppPoolPassword);
+                if (passwordOk) Log(LogLevel.Success, passwordMessage);
+                else errors.Add(passwordMessage);
+            }
+        }
 
         // SQL Server
         try
@@ -414,6 +432,7 @@ public sealed class InstallRunner
         sb.AppendLine($"SQL Server:       {c.SqlServer}");
         sb.AppendLine($"Database:         {c.DatabaseName} ({(c.DatabaseMode == DatabaseMode.CreateNew ? "created new" : "existing, data kept")})");
         sb.AppendLine($"App SQL login:    {c.AppLogin}");
+        sb.AppendLine($"App pools run as: {c.AppPoolIdentityText}");
         sb.AppendLine($"Certificate:      {state.Thumbprint}");
         if (state.CertFile is not null) sb.AppendLine($"Certificate file: {state.CertFile}");
         sb.AppendLine($"Log:              {logFile}");

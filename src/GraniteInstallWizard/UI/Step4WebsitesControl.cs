@@ -26,6 +26,17 @@ public sealed class Step4WebsitesControl : WizardStepControl
         Margin = new Padding(0, 8, 0, 0)
     };
     private readonly Button _btnFindPorts = MakeButton("Find free ports", 120, new Padding(0, 8, 6, 0));
+    private readonly CheckBox _chkPoolAccount = new()
+    {
+        Text = "Run the app pools as a specific Windows account (otherwise each pool runs as its own ApplicationPoolIdentity)",
+        AutoSize = true,
+        MaximumSize = new Size(660, 0),
+        Margin = new Padding(0, 12, 0, 0)
+    };
+    private readonly TextBox _txtPoolUser = new() { Width = 220, PlaceholderText = @"DOMAIN\account" };
+    private readonly TextBox _txtPoolPassword = new() { Width = 180, UseSystemPasswordChar = true };
+    private readonly Button _btnTestAccount = MakeButton("Test account", 110, new Padding(8, 0, 0, 0));
+    private readonly Label _lblPoolAccount = new() { AutoSize = true, MaximumSize = new Size(660, 0), Margin = new Padding(0, 4, 0, 0) };
     private readonly Label _lblPorts = new() { AutoSize = true, MaximumSize = new Size(660, 0), Margin = new Padding(0, 6, 0, 0) };
     private InstallContext? _context;
     private bool _loading;
@@ -82,7 +93,19 @@ public sealed class Step4WebsitesControl : WizardStepControl
             "where possible (40080-40099 becomes 40180-40199)."));
         page.Controls.Add(_chkFirewall);
         page.Controls.Add(_chkReplace);
+        page.Controls.Add(_chkPoolAccount);
+        page.Controls.Add(MakeRow(MakeFieldLabel("Account:"), _txtPoolUser, MakeFieldLabel("  Password:"), _txtPoolPassword, _btnTestAccount));
+        page.Controls.Add(_lblPoolAccount);
+        page.Controls.Add(MakeHint(
+            "Only tick this when the site requires a named service account. Enter it as DOMAIN\\account, or .\\account for a " +
+            "local account on this server; a group managed service account (DOMAIN\\name$) needs no password. The account is " +
+            "added to IIS_IUSRS and given Modify rights on the app folders. The password goes to IIS, which stores it encrypted; " +
+            "it is never saved in a profile or written to the log. The apps still sign in to SQL Server with the app login from Step 3."));
         Controls.Add(page);
+
+        _chkPoolAccount.CheckedChanged += (_, _) => RefreshPoolAccountFields();
+        _txtPoolUser.TextChanged += (_, _) => RefreshPoolAccountFields();
+        _btnTestAccount.Click += async (_, _) => await TestPoolAccountAsync();
 
         _cmbHost.TextChanged += (_, _) => RefreshUrls();
         _chkAlongside.CheckedChanged += async (_, _) => { if (!_loading) await AlongsideChangedAsync(); };
@@ -196,6 +219,50 @@ public sealed class Step4WebsitesControl : WizardStepControl
         }
     }
 
+    /// <summary>The account fields follow the tick box; a managed service account (name$) has no password to type.</summary>
+    private void RefreshPoolAccountFields()
+    {
+        bool on = _chkPoolAccount.Checked;
+        _txtPoolUser.Enabled = on;
+        _txtPoolPassword.Enabled = on && !AppPoolAccount.IsManagedServiceAccount(_txtPoolUser.Text);
+        _btnTestAccount.Enabled = on;
+        if (!on) _lblPoolAccount.Text = string.Empty;
+    }
+
+    /// <summary>
+    /// Looks the account up and checks its password now, so a typo shows
+    /// here instead of at pre-flight. One logon attempt per click.
+    /// </summary>
+    private async Task TestPoolAccountAsync()
+    {
+        var problems = AppPoolAccount.Problems(true, _txtPoolUser.Text, _txtPoolPassword.Text);
+        if (problems.Count > 0) { ShowResult(_lblPoolAccount, problems[0], Color.Firebrick); return; }
+
+        string account = AppPoolAccount.Normalize(_txtPoolUser.Text, Environment.MachineName);
+        string password = _txtPoolPassword.Text;
+        _btnTestAccount.Enabled = false;
+        ShowResult(_lblPoolAccount, "Checking the account...", Color.DimGray);
+        try
+        {
+            var (ok, message) = await Task.Run(() =>
+            {
+                if (!WindowsLogon.AccountExists(account, out string lookupError)) return (false, lookupError);
+                if (AppPoolAccount.IsManagedServiceAccount(account))
+                    return (true, $"Windows knows {account}. A managed service account has no password to check; this server must be allowed to retrieve its password in Active Directory.");
+                return WindowsLogon.CheckPassword(account, password);
+            });
+            ShowResult(_lblPoolAccount, message, ok ? Color.SeaGreen : Color.Firebrick);
+        }
+        catch (Exception ex)
+        {
+            ShowResult(_lblPoolAccount, $"Couldn't check the account: {ex.Message}. Pre-flight checks it again before installing.", Color.DarkOrange);
+        }
+        finally
+        {
+            _btnTestAccount.Enabled = _chkPoolAccount.Checked;
+        }
+    }
+
     private bool IsRowEnabled(string key) => key == GraniteComponent.BusinessApi || _rows[key].Enabled.Checked;
 
     private IEnumerable<(CheckBox Enabled, TextBox Name, NumericUpDown Port, Label Url)> EnabledRows() =>
@@ -252,6 +319,10 @@ public sealed class Step4WebsitesControl : WizardStepControl
         _chkReplace.Checked = context.ReplaceExistingSites;
         _chkAlongside.Checked = context.InstallAlongside;
         _chkReplace.Enabled = !context.InstallAlongside;
+        _chkPoolAccount.Checked = context.UseAppPoolAccount;
+        _txtPoolUser.Text = context.AppPoolUser;
+        _txtPoolPassword.Text = context.AppPoolPassword;
+        RefreshPoolAccountFields();
         _loading = false;
         RefreshUrls();
         // Say straight away whether the ports are free; nothing is changed until asked.
@@ -271,6 +342,10 @@ public sealed class Step4WebsitesControl : WizardStepControl
         context.OpenFirewall = _chkFirewall.Checked;
         context.ReplaceExistingSites = _chkReplace.Checked && !_chkAlongside.Checked;
         context.InstallAlongside = _chkAlongside.Checked;
+        context.UseAppPoolAccount = _chkPoolAccount.Checked;
+        context.AppPoolUser = _txtPoolUser.Text.Trim();
+        // A password is only kept while the option is on, and never for a managed service account.
+        context.AppPoolPassword = _chkPoolAccount.Checked && !AppPoolAccount.IsManagedServiceAccount(_txtPoolUser.Text) ? _txtPoolPassword.Text : string.Empty;
 
         // Make sure a new certificate will cover the chosen address.
         string host = context.PublicHost;
@@ -296,6 +371,8 @@ public sealed class Step4WebsitesControl : WizardStepControl
             error = $"Port {context.BarTenderPort} is the BarTender label printing service's port (Add-ons step). Give the site another port.";
             return false;
         }
+        var accountProblems = AppPoolAccount.Problems(_chkPoolAccount.Checked, _txtPoolUser.Text, _txtPoolPassword.Text);
+        if (accountProblems.Count > 0) { error = accountProblems[0]; return false; }
         if (_chkReplace.Checked && !context.ReplaceExistingSites)
         {
             var answer = MessageBox.Show(this,

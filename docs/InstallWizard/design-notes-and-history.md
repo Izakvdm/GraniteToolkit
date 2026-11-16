@@ -120,6 +120,21 @@ It does not verify SQL execution, DISM, installers, certificates, IIS, firewall 
 
 ## History
 
+### 2026-11-16: app pools as a specific Windows account (v0.10.0)
+
+Asked for by Craig for an install where policy requires a named account. Until now every pool was created with `identityType:ApplicationPoolIdentity` and there was nowhere to say otherwise.
+
+- **One account for every pool**, chosen on the Websites step, off by default. Per-pool accounts weren't asked for and would turn one row into six.
+- **Name forms.** `DOMAIN\user`, `.\user` (turned into `MACHINE\user` for appcmd, icacls and net) and `user@domain`. A bare name is refused: on a domain-joined server it could mean either, and guessing wrong gives stopped pools.
+- **Group managed service accounts** (`DOMAIN\name$`): no password is asked for or checked, and appcmd gets an empty `/processModel.password:` so a reconfigured pool doesn't keep an older account's password.
+- **Rights.** The account is added to `IIS_IUSRS` with `net localgroup` (a failure is a warning with what to do by hand; "already a member", error 1378, is fine) and gets the same `(OI)(CI)M` on each app folder that `IIS AppPool\<pool>` got. Nothing is granted on the Labels folder, as before.
+- **Checks.** `WindowsLogon.AccountExists` (NTAccount to SID) and `CheckPassword` (one `LogonUser`, network logon, token closed at once) run from the Test account button and again at pre-flight. Error 1385, network logon not granted, means the password was accepted. A wrong password is one failed logon towards lockout per click or run.
+- **Password handling.** appcmd has no way to take a property value except on its command line, so it is an argument for that one call; `IisService.RunAsync` logs through `IisCommands.Redact`, and `InstallRunner.Mask` covers it too. Not in profiles. See SECURITY.md.
+- **After the pools start**, `appcmd list apppool` is read once and any Granite pool in state Stopped is named with the likely cause. The verify stage would only say HTTP 503.
+- **Not done:** the BarTender service account (`sc config obj=` plus the "Log on as a service" right, which needs LSA calls). The summary still says to set it in services.msc.
+
+Builds and passes the harnesses (2026-11-16). Not checked on Windows yet: the Websites page layout with the new row, `appcmd add apppool` accepting the three identity switches in one call, `net localgroup IIS_IUSRS` with a domain account, and a real pool starting under a domain account and under a gMSA.
+
 ### 2026-10-27: add-ons: Scheduler, label printing, Telemetry (v0.8.0)
 
 Izak noticed the wizard didn't install label printing or Telemetry (it skipped them on purpose since v0.5.0) and asked for them and the Scheduler, all on by default, with Web Desktop on 40099 and Process App on **40086** by default.

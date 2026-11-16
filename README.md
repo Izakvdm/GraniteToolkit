@@ -19,7 +19,7 @@ Security design and the release checklist are in [SECURITY.md](SECURITY.md).
 | `src/GraniteToolkit` | The dashboard and launcher, `GraniteToolkit.exe` |
 | `src/Granite.Toolkit.Core` | Shared code: processes, logging, IIS commands, SQL instance discovery, Granite install discovery, prerequisite checks, signature and folder security |
 | `src/Granite.Toolkit.UI` | Shared Windows Forms wizard base class |
-| `src/GraniteInstallWizard` | Core stack installer, v0.9.0 |
+| `src/GraniteInstallWizard` | Core stack installer, v0.10.0 |
 | `src/GraniteAddressTool` | Change server address, v0.2.0 |
 | `src/GraniteCustodianTool` | Custodian token: applies a Custodian.md and recycles Custodian, v0.1.0 |
 | `src/GraniteBiDeployWizard` | BI deployment wizard, v1.6.1 |
@@ -107,6 +107,13 @@ Package versions are all in `Directory.Packages.props`. Module versions stay in 
 | NiFi Deploy, live | `dotnet run --project tests\Harness.NiFiDeploy -c Release -- live <NiFi home> <user> <password> [port]` | a running NiFi 2.x **without** the Granite flow (it refuses to touch an existing Granite CSV Import context). Uploads the flow under a test name, sets parameters, runs NiFi's SQL check, starts, then stops and deletes it |
 
 ## Changes in this version
+
+**0.4.1** (2026-11-16, for Craig: a client install that must use a named service account)
+- **Install Wizard 0.10.0: the app pools can run as a specific Windows account.** The Websites step has a new option, off by default, with the account, its password and a **Test account** button. Accepted forms are `DOMAIN\account`, `.\account` for a local account and `account@domain`; a bare name is refused so the wizard never guesses between a local and a domain account. A group managed service account (`DOMAIN\name$`) needs no password. Every pool (core stack, Scheduler, ZPL label printing) then runs as that account, which is added to `IIS_IUSRS` (that is what gives it "Log on as a batch job" on a default server) and gets the Modify rights on the app folders that the pool identity got before. Without the option, nothing changes: each pool runs as its own ApplicationPoolIdentity.
+- Pre-flight looks the account up and checks its password with one Windows logon, so a typo stops the install before anything changes. After the pools start, the wizard names any pool IIS has stopped and the usual cause (the batch-logon right taken away by a domain policy).
+- The password is passed to `appcmd`, which stores it encrypted in `applicationHost.config`. It is masked in the log (`/processModel.password:********`), never saved in a profile, `InstallProfile.json` or the summary, and not kept when the option is unticked. Profiles do remember the option and the account name.
+- Not covered yet: the BarTender label printing service still installs as Local System.
+- Shared core 0.3.1: `AppPoolAccount` (the name rules) and `WindowsLogon` (look-up and password check) are new; `IisCommands` takes the optional account. Builds with 0 warnings. Harnesses: Core 149/0, Launcher 79/0, DB Switcher 275/0, NiFi Deploy 125/0, Install Wizard 281/0 against V6.0. Not yet run on a server: see "Not checked on Windows yet" in the Install Wizard design notes.
 
 **0.4.0** (2026-11-05, after the first client install at EAIR)
 - **New module: Custodian token** (`GraniteCustodianTool.exe`, v0.1.0). Pick the install and a Custodian.md from Granite; it shows the token the database holds now (version, who set it, when) and whether Custodian reaches its process repository, then applies the token and recycles the Custodian app pool in one go. Custodian only reads the token when it starts, so running Custodian.md in SSMS without recycling the pool looked like a bad token. The file's SQL is never run: the same checked, parameterised insert-or-update as the Install Wizard, which also works when the database has no Token row (Custodian.md's own UPDATE silently changes nothing then). It connects with Custodian's own SQL login, or the operator's Windows account if ticked. "Recycle Custodian only" covers a token someone already ran by hand. After a recycle it waits up to a minute for Custodian and says plainly whether the repository connected, GitHub refused the token, or the server can't reach GitHub. The dashboard has a tile for it, suggested when the Custodian check fails, and the red Custodian row now points to it.

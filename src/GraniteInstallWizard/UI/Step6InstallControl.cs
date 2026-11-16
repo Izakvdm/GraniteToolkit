@@ -172,6 +172,7 @@ public sealed class Step6InstallControl : WizardStepControl
         foreach (var comp in c.EnabledComponents)
             sb.AppendLine($"  {comp.Title,-14} {c.Sites[comp.Key].SiteName,-24} {c.UrlFor(comp.Key)}");
         sb.AppendLine($"  Firewall rules   {Yn(c.OpenFirewall)}");
+        sb.AppendLine($"  App pools run as {c.AppPoolIdentityText}{(c.AppPoolAccountName is null ? "" : " (added to IIS_IUSRS, Modify rights on the app folders)")}");
         if (c.InstallAlongside)
             sb.AppendLine("  Alongside        yes: existing Granite sites, ports and folders are left as they are");
         if (c.ReplaceExistingSites)
