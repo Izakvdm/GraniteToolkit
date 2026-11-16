@@ -19,10 +19,10 @@ Security design and the release checklist are in [SECURITY.md](SECURITY.md).
 | `src/GraniteToolkit` | The dashboard and launcher, `GraniteToolkit.exe` |
 | `src/Granite.Toolkit.Core` | Shared code: processes, logging, IIS commands, SQL instance discovery, Granite install discovery, prerequisite checks, signature and folder security |
 | `src/Granite.Toolkit.UI` | Shared Windows Forms wizard base class |
-| `src/GraniteInstallWizard` | Core stack installer, v0.12.0 |
+| `src/GraniteInstallWizard` | Core stack installer, v0.13.0 |
 | `src/GraniteAddressTool` | Change server address, v0.2.0 |
 | `src/GraniteCustodianTool` | Custodian token: applies a Custodian.md and recycles Custodian, v0.1.0 |
-| `src/GraniteRemoveTool` | Remove an install: sites, app pools, bindings, firewall rules, services and files, v0.1.0 |
+| `src/GraniteRemoveTool` | Remove an install: sites, app pools, bindings, firewall rules, services and files, optionally the database, v0.2.0 |
 | `src/GraniteBiDeployWizard` | BI deployment wizard, v1.6.1 |
 | `src/GraniteNiFiDeploy` | NiFi Deploy: Apache NiFi and the Granite CSV import, v0.1.0 |
 | `src/GraniteDbSwitcher` | Developer tool, v0.1.1 |
@@ -108,6 +108,16 @@ Package versions are all in `Directory.Packages.props`. Module versions stay in 
 | NiFi Deploy, live | `dotnet run --project tests\Harness.NiFiDeploy -c Release -- live <NiFi home> <user> <password> [port]` | a running NiFi 2.x **without** the Granite flow (it refuses to touch an existing Granite CSV Import context). Uploads the flow under a test name, sets parameters, runs NiFi's SQL check, starts, then stops and deletes it |
 
 ## Changes in this version
+
+**0.5.1** (2026-11-16)
+- **Remove an install 0.2.0: "Also drop its database and SQL login".** Asked for after the first real removal on Ultra (toolkit 0.5.0: clean, nothing of the removed install left in IIS, services, firewall rules or http.sys, the other install untouched) left the test database behind. A tick box, off by default and cleared whenever another install is picked.
+- Which database is the install's own is read from its apps' connection strings. The option isn't offered when they disagree, when none can be read, when it is a system database, or when another install on the server uses the same database.
+- Order: the database is checked and **backed up first** (copy-only, with checksum, into SQL Server's own backup folder), before anything at all is removed. Then the sites and services go, then the database is dropped. If something else is still connected at that point, it is not dropped: the log names who, and gives the statement to run in SSMS. The backup's path is in the log.
+- The SQL login is dropped only when it is an ordinary SQL login with no server role and no user in any other database. `sa`, Windows logins, and logins used elsewhere always stay, and the log says why.
+- It connects as the person running the tool (Windows authentication), never with the apps' login, and needs to own the database or be sysadmin. Confirmation needs REMOVE and the database's name typed.
+- Shared core 0.4.1: `DatabaseTargets` (pure, checked in the Core harness).
+- **Install Wizard 0.13.0: "restart your browser" can't be missed.** In 0.12.0 it was in the summary, in the same green as everything else, and was read past. A finished install with a new certificate now ends with a message box saying to close and reopen the browser before opening Web Desktop on the server, the status line says it too, and the to-do lines of the summary are shown in the warning colour. A dry run no longer shows the note (nothing was installed).
+- Confirmed on Ultra with toolkit 0.5.0: an install with the apps on Windows authentication (existing database, app pools as a local account) signs in to Web Desktop with no SQL password anywhere.
 
 **0.5.0** (2026-11-16, not yet built or run: written the same day as 0.4.2, without a compiler)
 - **New module: Remove an install** (`GraniteRemoveTool.exe`, v0.1.0). An install has too many parts to take off a server by hand without leaving something running. Pick the install; the tool lists exactly what belongs to it and what stays, offers a dry run, and removes it after the word REMOVE is typed. It removes the IIS sites whose folders are in the install folder (the Scheduler and ZPL label printing included), their app pools, the HTTPS port bindings, the wizard's firewall rules for those ports, and the Windows services that run from the folder (BarTender label printing, Elasticsearch, the two Jaeger services). The folder is renamed to `.bak-<date>-<time>` by default, or deleted if chosen.

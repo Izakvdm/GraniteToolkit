@@ -253,10 +253,19 @@ public sealed class Step6InstallControl : WizardStepControl
             {
                 AppendLog(new LogEntry(LogLevel.Info, string.Empty));
                 foreach (string line in result.SummaryText.Split(Environment.NewLine))
-                    AppendLog(new LogEntry(LogLevel.Success, line));
+                    AppendLog(new LogEntry(line.StartsWith(InstallNotices.ActionMark, StringComparison.Ordinal) ? LogLevel.Warning : LogLevel.Success, line));
             }
             if (result.RestartNeeded)
                 AppendLog(new LogEntry(LogLevel.Warning, "Windows asked for a restart during the prerequisites stage. Restart the server before go-live."));
+
+            // The one thing that makes a good install look broken: said in a
+            // box that has to be dismissed, not only in the log.
+            if (result.Succeeded && InstallNotices.BrowserRestartNotice(_context) is string notice)
+            {
+                ShowResult(_lblStatus, (result.VerifyFailed ? "Installed, but some checks failed; see the log." : "GraniteWMS is installed.") + " Restart your browser before opening Web Desktop.",
+                    result.VerifyFailed ? Color.DarkOrange : Color.SeaGreen);
+                MessageBox.Show(this, notice, "GraniteWMS is installed: restart your browser", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
         }
         catch (Exception ex)
         {

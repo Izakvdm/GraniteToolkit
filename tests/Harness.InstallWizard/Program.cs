@@ -847,6 +847,11 @@ bool scriptRefused = false;
 try { CertificateTrustScript.Build("..\\evil\".cer"); } catch (ArgumentException) { scriptRefused = true; }
 Check(scriptRefused, "certificate script: only a bare file name is accepted");
 
+// Restart-the-browser notice at the end of an install (v0.13.0).
+Check(InstallNotices.BrowserRestartNotice(new InstallContext())!.Contains("Close every browser window"), "new self-signed certificate: the finish box says to restart the browser");
+Check(InstallNotices.BrowserRestartNotice(new InstallContext { DryRun = true }) is null, "dry run: no restart notice (nothing was installed)");
+Check(InstallNotices.BrowserRestartNotice(new InstallContext { CertMode = CertificateMode.UseExisting }) is null, "existing certificate: no restart notice");
+
 Console.WriteLine();
 Console.WriteLine($"{passes} passed, {failures} failed.");
 return failures == 0 ? 0 : 1;

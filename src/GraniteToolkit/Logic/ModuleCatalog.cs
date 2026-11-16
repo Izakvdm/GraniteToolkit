@@ -27,7 +27,7 @@ public static class ModuleCatalog
             "Apache NiFi as a Windows service with the Granite CSV import: a client system drops a CSV in a folder and it lands in Granite, validated and audited.",
             "GraniteNiFiDeploy.exe", DeveloperOnly: false),
         new ModuleInfo(ModuleId.Remove, "Remove an install",
-            "Takes one GraniteWMS install off this server: its IIS sites, app pools, HTTPS port bindings, firewall rules and services, with its folder kept as a backup or deleted. Shows everything first; the database is never touched.",
+            "Takes one GraniteWMS install off this server: its IIS sites, app pools, HTTPS port bindings, firewall rules and services, with its folder kept as a backup or deleted. Shows everything first. The database is kept unless you choose to drop it, and is backed up first if you do.",
             "GraniteRemoveTool.exe", DeveloperOnly: false),
         new ModuleInfo(ModuleId.DbSwitcher, "Switch database",
             "Developer tool: points a local install at another client's database for testing. Not for client servers.",

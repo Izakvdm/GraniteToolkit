@@ -65,6 +65,9 @@ public sealed class RemovalPlan
     /// <summary>Every port only removed sites listen on: their HTTPS bindings and firewall rules go.</summary>
     public IReadOnlyList<int> Ports => Sites.SelectMany(s => s.Bindings).Select(b => b.Port).Distinct().Except(SharedPorts).OrderBy(p => p).ToList();
 
+    /// <summary>The "left alone" line about the database. The tool swaps it out when the operator ticks "also drop the database".</summary>
+    public const string DatabaseLeftAloneLine = "The Granite database and its SQL login (unless \"Also drop its database\" is ticked below).";
+
     /// <summary>The titles the Install Wizard uses in its firewall rule names ("Granite WMS - Web Desktop (40099)").</summary>
     public static IReadOnlyList<string> FirewallRuleTitles { get; } = new[]
     {
@@ -205,7 +208,7 @@ public sealed class RemovalPlan
                 problems.Add($"A site's folder is {root} itself and the install wasn't made by the Install Wizard, so the tool can't tell what else in it belongs to Granite. Remove this one by hand.");
         }
 
-        leftAlone.Add("The Granite database and its SQL login: never removed by this tool.");
+        leftAlone.Add(DatabaseLeftAloneLine);
         leftAlone.Add("The HTTPS certificate: other sites may use it. Only the port bindings to it are removed.");
         leftAlone.Add("The Windows account the app pools ran as, and its membership of IIS_IUSRS.");
 

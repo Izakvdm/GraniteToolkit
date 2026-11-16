@@ -498,12 +498,15 @@ public sealed class InstallRunner
                 sb.AppendLine($"!! It isn't running yet: check BarTender {c.EffectiveBarTenderVersion} is installed and licensed, then start it.");
         }
         sb.AppendLine();
-        if (c.CertMode == CertificateMode.CreateSelfSigned)
+        // Lines starting with ActionMark are things the operator still has to
+        // do. Step 7 shows them in the warning colour instead of success
+        // green, where they were being read past (Izak, 2026-11-16).
+        if (c.CertMode == CertificateMode.CreateSelfSigned && !c.DryRun)
         {
-            sb.AppendLine("Certificate: this server now trusts the new certificate, but a browser that was already open doesn't");
-            sb.AppendLine("know it yet. Close and reopen the browser before opening Web Desktop here, or it reports \"API unreachable\".");
-            sb.AppendLine($"Client PCs: copy the Certificates folder to each PC and run \"{CertificateTrustScript.FileName}\" as administrator,");
-            sb.AppendLine("or have IT push the .cer file out with Group Policy. Scanners: install the .cer file in the scanner's settings.");
+            sb.AppendLine($"{InstallNotices.ActionMark} BEFORE OPENING WEB DESKTOP ON THIS SERVER: close every browser window and open the browser again.");
+            sb.AppendLine($"{InstallNotices.ActionMark} A browser that was already open doesn't know the new certificate yet and reports \"API unreachable\".");
+            sb.AppendLine($"{InstallNotices.ActionMark} Client PCs: copy the Certificates folder to each PC and run \"{CertificateTrustScript.FileName}\" as administrator,");
+            sb.AppendLine($"{InstallNotices.ActionMark} or have IT push the .cer file out with Group Policy. Scanners: install the .cer file in the scanner's settings.");
             sb.AppendLine();
         }
         sb.AppendLine("Next: sign in to Web Desktop, and install the certificate file on scanners and client PCs.");

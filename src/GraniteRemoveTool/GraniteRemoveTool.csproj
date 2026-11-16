@@ -14,9 +14,13 @@
     <!-- Product metadata -->
     <Product>GraniteWMS Remove Install</Product>
     <Company>Cradle Technology Services</Company>
-    <Version>0.1.0</Version>
-    <Description>Removes one GraniteWMS install from a server: its IIS sites, app pools, HTTPS port bindings, firewall rules and Windows services, and renames or deletes its folder. The database is never touched.</Description>
+    <Version>0.2.0</Version>
+    <Description>Removes one GraniteWMS install from a server: its IIS sites, app pools, HTTPS port bindings, firewall rules and Windows services, and renames or deletes its folder. The database is kept unless the operator ticks the option to drop it, which backs it up first.</Description>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Granite.Toolkit.Core\Granite.Toolkit.Core.csproj" />

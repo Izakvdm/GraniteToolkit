@@ -32,7 +32,8 @@ internal sealed class RemovalRunner
     }
 
     /// <summary>Returns true when everything in the plan was removed (or, for a dry run, checked).</summary>
-    public async Task<bool> RunAsync(RemovalPlan plan, bool deleteFolders, bool dryRun, CancellationToken token)
+    /// <param name="database">The install's database, when the operator ticked "also drop its database". Null leaves it alone.</param>
+    public async Task<bool> RunAsync(RemovalPlan plan, bool deleteFolders, bool dryRun, DatabaseTarget? database, CancellationToken token)
     {
         if (!plan.CanRun) throw new InvalidOperationException(plan.Problems[0]);
         bool complete = true;
@@ -40,6 +41,35 @@ internal sealed class RemovalRunner
         string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
 
         Log(LogLevel.Stage, $"{(dryRun ? "DRY RUN (nothing will be changed): removing" : "REMOVING")} the GraniteWMS install in {plan.RootFolder}");
+
+        // ---- 0. The database, if asked for: checked and backed up before anything is removed ----
+        // Once the sites are gone the install can't be picked in this tool again,
+        // so everything that could stop the drop has to be found out now.
+        var remover = new DatabaseRemover(_log);
+        DatabaseCheck? dbCheck = null;
+        if (database is not null)
+        {
+            dbCheck = await remover.CheckAsync(database, token);
+            if (dbCheck.Problems.Count > 0)
+                throw new InvalidOperationException($"{dbCheck.Problems[0]} Nothing has been changed. Untick \"Also drop its database\" to remove the install without it.");
+            if (!dbCheck.Exists)
+            {
+                Log(LogLevel.Info, $"Database {database.Where} isn't there (already removed).");
+            }
+            else if (dryRun)
+            {
+                Log(LogLevel.DryRun, $"Would back up {database.Where} to SQL Server's backup folder ({DatabaseTargets.BackupFileName(database.Database, stamp)}), connected as {dbCheck.ConnectedAs}.");
+                Log(LogLevel.DryRun, $"Would then drop the database {database.Database}, after the sites and services are gone.");
+                foreach (string session in dbCheck.Sessions)
+                    Log(LogLevel.DryRun, $"Connected to it right now: {session}. Anything still connected after the sites are removed stops the drop.");
+                Log(LogLevel.DryRun, dbCheck.LoginKeptReason ?? $"Would drop the SQL login {database.SqlLogin}: nothing else uses it.");
+            }
+            else
+            {
+                string where = await remover.BackupAsync(database, stamp, token);
+                Log(LogLevel.Success, $"Backup written: {where}");
+            }
+        }
 
         // Read before anything is removed: the folder is about to move.
         int? barTenderPort = plan.Services.Count > 0 ? ServerState.BarTenderPort(plan.RootFolder) : null;
@@ -113,6 +143,24 @@ internal sealed class RemovalRunner
             Log(LogLevel.Success, $"Deleted the service \"{service}\".");
         }
 
+        // ---- 4b. The database (already backed up in step 0) ------------------------------
+        if (database is not null && dbCheck is { Exists: true } && !dryRun)
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(3), token); // the apps' last connections close with their worker processes
+                await remover.DropAsync(database, dropLogin: dbCheck.LoginKeptReason is null, token);
+                if (dbCheck.LoginKeptReason is not null) Log(LogLevel.Info, dbCheck.LoginKeptReason);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The install's sites are already gone, so this can't be retried from here: say exactly how to finish.
+                Log(LogLevel.Error, $"The database was not dropped: {ex.Message}");
+                Log(LogLevel.Warning, $"To finish by hand in SSMS: {DatabaseRemover.ManualDrop(database)}");
+                complete = false;
+            }
+        }
+
         // ---- 5. Folders ----------------------------------------------------------------
         if (!dryRun && (plan.Sites.Count > 0 || plan.Services.Count > 0))
             await Task.Delay(TimeSpan.FromSeconds(3), token); // worker processes and services let go of their files
@@ -134,7 +182,9 @@ internal sealed class RemovalRunner
         }
 
         if (dryRun) Log(LogLevel.Success, "Dry run finished. Nothing was changed.");
-        else if (complete) Log(LogLevel.Success, "The install has been removed. The database, its login, the certificate and the app pool account were left alone.");
+        else if (complete) Log(LogLevel.Success, database is null
+            ? "The install has been removed. The database, its login, the certificate and the app pool account were left alone."
+            : "The install and its database have been removed. The certificate and the app pool account were left alone.");
         else Log(LogLevel.Warning, "Finished, with the warnings above. Run it again after fixing them; it only acts on what is still there.");
         return complete;
     }

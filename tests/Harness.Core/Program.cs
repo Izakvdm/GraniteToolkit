@@ -392,5 +392,46 @@ Check(Enum.GetNames<LogLevel>().SequenceEqual(new[] { "Info", "Success", "Warnin
     Check(RemovalPlan.DescribeProfile("not json").Count == 0 && RemovalPlan.DescribeProfile(null).Count == 0, "unreadable profile: nothing said, no throw");
 }
 
+// ---- Remove install: "also drop its database" (Remove Install 0.2.0) ----
+{
+    const string pc = "ULTRA";
+    var sqlTarget = DatabaseTargets.Parse("Data Source=ULTRA\\SQL2025;Initial Catalog=GraniteNew;Persist Security Info=True;User ID=Granite;Password=\"p;w=d\";TrustServerCertificate=True;");
+    Check(sqlTarget is { Server: @"ULTRA\SQL2025", Database: "GraniteNew", SqlLogin: "Granite", WindowsAuth: false }, "SQL login connection string: server, database and login read, a quoted password with ; and = doesn't confuse it");
+    var winTarget = DatabaseTargets.Parse("Server=.\\SQL2025;Database=GraniteNew;Integrated Security=True;TrustServerCertificate=True;");
+    Check(winTarget is { Database: "GraniteNew", SqlLogin: null, WindowsAuth: true }, "Windows authentication connection string: no login");
+    Check(DatabaseTargets.Parse("Integrated Security=SSPI;Initial Catalog=G;Data Source=S;User ID=ignored")!.WindowsAuth, "SSPI counts as Windows authentication even with a stray user");
+    Check(DatabaseTargets.Parse("Data Source=S;") is null && DatabaseTargets.Parse(null) is null && DatabaseTargets.Parse("nonsense") is null, "no server or no database: no target");
+    Check(DatabaseTargets.Split("A = 1 ; b='x;''y' ;C=\"q\"\"r\"").SequenceEqual(new[] { ("a", "1"), ("b", "x;'y"), ("c", "q\"r") }), "connection string split: keys lower-cased, quotes and doubled quotes honoured");
+
+    Check(DatabaseTargets.NormalizeServer(@".\SQL2025", pc) == @"ultra\sql2025" && DatabaseTargets.NormalizeServer(@"(local)\SQL2025", pc) == @"ultra\sql2025"
+          && DatabaseTargets.NormalizeServer(@"tcp:Ultra.acme.local\sql2025", pc) == @"ultra\sql2025" && DatabaseTargets.NormalizeServer("localhost, 1433", pc) == "ultra,1433",
+        "server names: local spellings all become the machine's name");
+    Check(DatabaseTargets.Same(sqlTarget!, winTarget!, pc), @"ULTRA\SQL2025 and .\SQL2025 are the same database on ULTRA");
+    Check(!DatabaseTargets.Same(sqlTarget!, new DatabaseTarget(@"OTHER\SQL2025", "GraniteNew", null), pc) && !DatabaseTargets.Same(sqlTarget!, new DatabaseTarget(@"ULTRA\SQL2025", "GraniteLive", null), pc),
+        "another server or another database is not the same");
+
+    var resolved = DatabaseTargets.Resolve(new[] { "Server=.\\SQL2025;Database=GraniteNew;Integrated Security=True", null, "Data Source=ULTRA\\SQL2025;Initial Catalog=granitenew;User ID=Granite;Password=x" }, pc);
+    Check(resolved.Problem is null && resolved.Target is { Database: "granitenew", SqlLogin: "Granite" }, "apps that agree: one target, and the SQL login is picked up from the app that names it");
+    Check(DatabaseTargets.Resolve(new string?[] { null, "junk" }, pc).Target is null, "no readable connection string: no target, with a reason");
+    var split = DatabaseTargets.Resolve(new[] { "Server=S;Database=A;User ID=u;Password=p", "Server=S;Database=B;User ID=u;Password=p" }, pc);
+    Check(split.Target is null && split.Problem!.Contains("different databases"), "apps pointing at different databases: refused, never guessed");
+    Check(DatabaseTargets.Resolve(new[] { "Server=S;Database=master;Integrated Security=True" }, pc).Target is null && DatabaseTargets.IsSystemDatabase(" MSDB "), "system databases are never a target");
+
+    var others = new (string, DatabaseTarget?)[] { (@"C:\A", null), (@"C:\Program Files\GraniteWMS", new DatabaseTarget(@"(local)\SQL2025", "GRANITENEW", "Granite")) };
+    Check(DatabaseTargets.SharedWith(sqlTarget!, others, pc) == @"C:\Program Files\GraniteWMS", "a database another install also uses is found, and named");
+    Check(DatabaseTargets.SharedWith(sqlTarget!, new (string, DatabaseTarget?)[] { (@"C:\A", new DatabaseTarget(@"ULTRA\SQL2025", "Other", null)) }, pc) is null, "an install on another database doesn't count");
+
+    var none = Array.Empty<string>();
+    Check(DatabaseTargets.LoginKeptReason("Granite", exists: true, isSqlLogin: true, hasServerRole: false, none) is null, "an ordinary SQL login nothing else uses may be dropped");
+    Check(DatabaseTargets.LoginKeptReason("Granite", true, true, false, new[] { "GraniteLive" })!.Contains("GraniteLive"), "a login used in another database stays, naming it");
+    Check(DatabaseTargets.LoginKeptReason("Granite", true, true, true, none) is not null && DatabaseTargets.LoginKeptReason("SA", true, true, false, none) is not null, "a login with a server role, and sa, stay");
+    Check(DatabaseTargets.LoginKeptReason(@"ACME\svc", true, false, false, none) is not null && DatabaseTargets.LoginKeptReason(null, false, false, false, none) is not null && DatabaseTargets.LoginKeptReason("Gone", false, true, false, none) is not null,
+        "Windows logins, Windows authentication and a login that isn't there: nothing is dropped");
+
+    string backupName = DatabaseTargets.BackupFileName("Granite New;DROP", "20261116-140000");
+    Check(backupName == "Granite_New_DROP-before-removal-20261116-140000.bak", "backup file name: only safe characters");
+    Check(DatabaseTargets.BackupFileName(new string('x', 200), "20261116-140000").Length < 100, "backup file name stays short enough for QUOTENAME");
+}
+
 Console.WriteLine($"{passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
