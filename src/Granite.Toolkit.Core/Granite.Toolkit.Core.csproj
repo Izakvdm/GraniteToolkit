@@ -12,7 +12,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Granite.Toolkit.Core</RootNamespace>
-    <Version>0.3.1</Version>
+    <Version>0.3.2</Version>
     <Company>Cradle Technology Services</Company>
     <Product>Granite Toolkit</Product>
   </PropertyGroup>

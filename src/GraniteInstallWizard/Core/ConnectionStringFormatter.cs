@@ -38,6 +38,24 @@ public static class ConnectionStringFormatter
         return Join(parts);
     }
 
+    /// <summary>
+    /// Windows authentication (v0.11.0): the app signs in as the account its
+    /// app pool runs as, so there is no user or password to write.
+    /// "Integrated Security" is the classic keyword both SqlClients accept.
+    /// </summary>
+    public static string ForAppIntegrated(string server, string database, IEnumerable<(string Key, string Value)>? extra = null)
+    {
+        var parts = new List<(string, string)>
+        {
+            ("Data Source", server),
+            ("Initial Catalog", database),
+            ("Integrated Security", "True"),
+            ("TrustServerCertificate", "True")
+        };
+        if (extra is not null) parts.AddRange(extra);
+        return Join(parts);
+    }
+
     public static string Join(IEnumerable<(string Key, string Value)> parts)
     {
         var sb = new StringBuilder();

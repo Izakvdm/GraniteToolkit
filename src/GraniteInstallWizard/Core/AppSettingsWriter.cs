@@ -79,7 +79,9 @@ public static class AppSettingsWriter
                 if (root["ConnectionStrings"]?["Granite_Test"]?.GetValue<string>() is string testConn)
                 {
                     string catalog = ReadKeyword(testConn, "Initial Catalog") ?? ReadKeyword(testConn, "Database") ?? context.DatabaseName + "Test";
-                    SetConnection(root, "Granite_Test", ConnectionStringFormatter.ForApp(context.SqlServer, catalog, context.AppLogin, context.AppPassword));
+                    SetConnection(root, "Granite_Test", context.AppsUseWindowsAuth
+                        ? ConnectionStringFormatter.ForAppIntegrated(context.SqlServer, catalog)
+                        : ConnectionStringFormatter.ForApp(context.SqlServer, catalog, context.AppLogin, context.AppPassword));
                     changes.Add("ConnectionStrings.Granite_Test (server and login)");
                 }
 
@@ -182,7 +184,9 @@ public static class AppSettingsWriter
     }
 
     private static string AppConnection(InstallContext context, params (string Key, string Value)[] extra) =>
-        ConnectionStringFormatter.ForApp(context.SqlServer, context.DatabaseName, context.AppLogin, context.AppPassword, extra);
+        context.AppsUseWindowsAuth
+            ? ConnectionStringFormatter.ForAppIntegrated(context.SqlServer, context.DatabaseName, extra)
+            : ConnectionStringFormatter.ForApp(context.SqlServer, context.DatabaseName, context.AppLogin, context.AppPassword, extra);
 
     private static void SetConnection(JsonObject root, string name, string value)
     {

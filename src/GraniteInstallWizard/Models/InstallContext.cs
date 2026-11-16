@@ -94,6 +94,22 @@ public sealed class InstallContext
     public string DatabaseName { get; set; } = "GraniteDatabase";
     public string AppLogin { get; set; } = "Granite";
     public string AppPassword { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Opt-in (v0.11.0): the apps sign in to SQL Server with Windows
+    /// authentication, as the app pool account from the Websites step,
+    /// instead of the SQL login above. For servers that only allow Windows
+    /// authentication. No password goes into any appsettings.json.
+    /// </summary>
+    public bool AppsUseWindowsAuth { get; set; }
+
+    /// <summary>The server principal the apps sign in as: the app pool account, or the SQL login.</summary>
+    public string AppDbPrincipal => AppsUseWindowsAuth ? AppPoolAccountName ?? string.Empty : AppLogin;
+
+    /// <summary>For the review and the summary.</summary>
+    public string AppDbAccessText => AppsUseWindowsAuth
+        ? $"{(AppPoolAccountName ?? "(app pool account not set)")} (Windows authentication)"
+        : $"{AppLogin} (SQL login)";
     public bool DropExistingDatabase { get; set; }
     /// <summary>Hotfix binaries (Hotfix\BusinessAPI, Hotfix\ProcessApp) over the copied apps.</summary>
     public bool ApplyHotfix { get; set; } = true;
@@ -108,7 +124,20 @@ public sealed class InstallContext
     /// plain bool, and re-entering Step 3 in "existing" mode put the
     /// new-database default back; see the v0.3.1 README entry.)
     /// </summary>
-    public bool ApplyDatabaseHotfix => DatabaseHotfixChoice ?? DatabaseMode == DatabaseMode.CreateNew;
+    public bool ApplyDatabaseHotfix => !LeaveDatabaseAlone && (DatabaseHotfixChoice ?? DatabaseMode == DatabaseMode.CreateNew);
+
+    /// <summary>
+    /// Opt-in (v0.11.0), only with an existing database: the install makes
+    /// no change in SQL Server at all. No login or user is created, no role
+    /// membership, no script, no Custodian token or Report Server setting.
+    /// The wizard only checks, read-only, that the apps' sign-in already
+    /// works. For sites where a DBA prepares the database and the installer
+    /// has no server rights.
+    /// </summary>
+    public bool DatabaseReadOnly { get; set; }
+
+    /// <summary>The option above, in effect (it means nothing when a new database is being created).</summary>
+    public bool LeaveDatabaseAlone => DatabaseReadOnly && DatabaseMode == DatabaseMode.UseExisting;
 
     /// <summary>The user's explicit choice for the hotfix database scripts, or null for the mode's default.</summary>
     public bool? DatabaseHotfixChoice { get; set; }
@@ -129,7 +158,7 @@ public sealed class InstallContext
 
     /// <summary>Identifies the Step 3 settings a SqlServerInfo belongs to.</summary>
     public string SqlCheckKey =>
-        string.Join("|", SqlServer, SqlAuth, SqlAdminUser, SqlAdminPassword, DatabaseMode, DatabaseName, AppLogin);
+        string.Join("|", SqlServer, SqlAuth, SqlAdminUser, SqlAdminPassword, DatabaseMode, DatabaseName, AppLogin, AppsUseWindowsAuth, DatabaseReadOnly);
 
     // ----- Step 4: add-ons (v0.8.0) ---------------------------------------------
     // Everything on by default (Izak, 2026-10-27). The Scheduler and the ZPL

@@ -55,6 +55,40 @@ public static class WindowsLogon
     }
 
     /// <summary>
+    /// The account as DOMAIN\user (or MACHINE\user), the only form SQL
+    /// Server's CREATE LOGIN ... FROM WINDOWS accepts; user@domain is
+    /// turned into it through the account's SID. Returned unchanged if
+    /// Windows can't resolve it.
+    /// </summary>
+    public static string DownLevelName(string account)
+    {
+        try
+        {
+            var sid = (SecurityIdentifier)new NTAccount(account).Translate(typeof(SecurityIdentifier));
+            return ((NTAccount)sid.Translate(typeof(NTAccount))).Value;
+        }
+        catch (SystemException)
+        {
+            return account;
+        }
+    }
+
+    /// <summary>Whether the account is the Windows account this process runs as.</summary>
+    public static bool IsCurrentUser(string account)
+    {
+        try
+        {
+            var sid = (SecurityIdentifier)new NTAccount(account).Translate(typeof(SecurityIdentifier));
+            using var me = WindowsIdentity.GetCurrent();
+            return me.User is not null && me.User.Equals(sid);
+        }
+        catch (SystemException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Whether the password is right for the account. "Network logon not
     /// granted" still means Windows accepted the password, so it counts as
     /// right; IIS starts the pool with a batch logon instead.

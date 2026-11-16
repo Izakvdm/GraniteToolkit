@@ -59,6 +59,9 @@ public sealed class InstallProfile
     // App pool account (v0.10.0). Nullable for profiles from older wizards.
     // The account's password is deliberately not saved.
     public bool? UseAppPoolAccount { get; set; }
+    /// <summary>v0.11.0. Null in older profiles: the apps keep the SQL login.</summary>
+    public bool? AppsUseWindowsAuth { get; set; }
+    public bool? DatabaseReadOnly { get; set; }
     public string? AppPoolUser { get; set; }
 
     public CertificateMode CertMode { get; set; }
@@ -107,6 +110,8 @@ public sealed class InstallProfile
         OpenFirewall = c.OpenFirewall,
         InstallAlongside = c.InstallAlongside,
         UseAppPoolAccount = c.UseAppPoolAccount,
+        AppsUseWindowsAuth = c.AppsUseWindowsAuth,
+        DatabaseReadOnly = c.DatabaseReadOnly,
         AppPoolUser = c.AppPoolUser,
         CertMode = c.CertMode,
         CertFriendlyName = c.CertFriendlyName,
@@ -157,6 +162,8 @@ public sealed class InstallProfile
         c.OpenFirewall = OpenFirewall;
         if (UseAppPoolAccount is { } usePoolAccount) c.UseAppPoolAccount = usePoolAccount;
         if (AppPoolUser is not null) c.AppPoolUser = AppPoolUser;
+        if (AppsUseWindowsAuth is { } windowsAuth) c.AppsUseWindowsAuth = windowsAuth;
+        if (DatabaseReadOnly is { } readOnly) c.DatabaseReadOnly = readOnly;
         c.CertMode = CertMode;
         if (!string.IsNullOrWhiteSpace(CertFriendlyName)) c.CertFriendlyName = CertFriendlyName;
         c.CertDnsNames = CertDnsNames.ToList();

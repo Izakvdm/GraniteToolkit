@@ -100,7 +100,8 @@ public sealed class Step4WebsitesControl : WizardStepControl
             "Only tick this when the site requires a named service account. Enter it as DOMAIN\\account, or .\\account for a " +
             "local account on this server; a group managed service account (DOMAIN\\name$) needs no password. The account is " +
             "added to IIS_IUSRS and given Modify rights on the app folders. The password goes to IIS, which stores it encrypted; " +
-            "it is never saved in a profile or written to the log. The apps still sign in to SQL Server with the app login from Step 3."));
+            "it is never saved in a profile or written to the log. The apps sign in to SQL Server with the app login from Step 3, " +
+            "unless Windows authentication is ticked there: then they sign in as this account."));
         Controls.Add(page);
 
         _chkPoolAccount.CheckedChanged += (_, _) => RefreshPoolAccountFields();
@@ -373,6 +374,11 @@ public sealed class Step4WebsitesControl : WizardStepControl
         }
         var accountProblems = AppPoolAccount.Problems(_chkPoolAccount.Checked, _txtPoolUser.Text, _txtPoolPassword.Text);
         if (accountProblems.Count > 0) { error = accountProblems[0]; return false; }
+        // Step 3 may have the apps signing in to SQL Server as this account.
+        context.UseAppPoolAccount = _chkPoolAccount.Checked;
+        context.AppPoolUser = _txtPoolUser.Text.Trim();
+        var windowsAuthProblems = SqlServerInspector.WindowsAuthProblems(context, Environment.MachineName);
+        if (windowsAuthProblems.Count > 0) { error = windowsAuthProblems[0]; return false; }
         if (_chkReplace.Checked && !context.ReplaceExistingSites)
         {
             var answer = MessageBox.Show(this,

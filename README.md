@@ -19,7 +19,7 @@ Security design and the release checklist are in [SECURITY.md](SECURITY.md).
 | `src/GraniteToolkit` | The dashboard and launcher, `GraniteToolkit.exe` |
 | `src/Granite.Toolkit.Core` | Shared code: processes, logging, IIS commands, SQL instance discovery, Granite install discovery, prerequisite checks, signature and folder security |
 | `src/Granite.Toolkit.UI` | Shared Windows Forms wizard base class |
-| `src/GraniteInstallWizard` | Core stack installer, v0.10.0 |
+| `src/GraniteInstallWizard` | Core stack installer, v0.11.0 |
 | `src/GraniteAddressTool` | Change server address, v0.2.0 |
 | `src/GraniteCustodianTool` | Custodian token: applies a Custodian.md and recycles Custodian, v0.1.0 |
 | `src/GraniteBiDeployWizard` | BI deployment wizard, v1.6.1 |
@@ -107,6 +107,14 @@ Package versions are all in `Directory.Packages.props`. Module versions stay in 
 | NiFi Deploy, live | `dotnet run --project tests\Harness.NiFiDeploy -c Release -- live <NiFi home> <user> <password> [port]` | a running NiFi 2.x **without** the Granite flow (it refuses to touch an existing Granite CSV Import context). Uploads the flow under a test name, sets parameters, runs NiFi's SQL check, starts, then stops and deletes it |
 
 ## Changes in this version
+
+**0.4.2** (2026-11-16, for Craig: a client whose SQL Server only allows Windows authentication)
+- **Install Wizard 0.11.0: the apps can sign in to SQL Server with Windows authentication.** Step 3 has a new option, off by default: the apps sign in as the app pool account from the Websites step instead of a SQL login. Every app's connection string is then written with `Integrated Security=True` and no user or password, so no SQL password is stored in any `appsettings.json`. The wizard creates the account's Windows login in SQL Server (`CREATE LOGIN ... FROM WINDOWS`) if it isn't there, and makes it db_owner of the Granite database. A SQL Server in Windows Authentication mode no longer blocks the install when this option is on.
+- The option needs "Run the app pools as a specific Windows account" on the Websites step; the Websites step and pre-flight both say so. A local account is refused when SQL Server is on another machine (it couldn't recognise the account). BarTender label printing is refused with this option, because its service runs as Local System; ZPL label printing works.
+- If the app pool account is the same Windows account that runs the wizard, it owns the new database (dbo); the wizard recognises that and doesn't try to add it to db_owner, which SQL Server refuses.
+- The verify stage can't sign in as the account itself, so with this option it checks from its own connection that the account's login has full rights in the database.
+- **Install Wizard 0.11.0: "Leave the database exactly as it is".** A second new option on Step 3, only with an existing database, for sites where a DBA prepares the database and the person installing has no server rights. The wizard then changes nothing in SQL Server: no login, user, role membership, script, Custodian token or Report Server setting. Test Connection no longer asks for sysadmin with this option. Instead the wizard checks, read-only, that the apps' sign-in already works: a SQL login must open the database with the password entered; a Windows account must be the database's owner or in db_owner (when it only has rights through a Windows group, which can't be seen from outside, that is a warning, not a stop). Without the option, an existing database still needs sysadmin, and the message now points at the option.
+- Shared core 0.3.2: `WindowsLogon.DownLevelName` and `IsCurrentUser`.
 
 **0.4.1** (2026-11-16, for Craig: a client install that must use a named service account)
 - **Install Wizard 0.10.0: the app pools can run as a specific Windows account.** The Websites step has a new option, off by default, with the account, its password and a **Test account** button. Accepted forms are `DOMAIN\account`, `.\account` for a local account and `account@domain`; a bare name is refused so the wizard never guesses between a local and a domain account. A group managed service account (`DOMAIN\name$`) needs no password. Every pool (core stack, Scheduler, ZPL label printing) then runs as that account, which is added to `IIS_IUSRS` (that is what gives it "Log on as a batch job" on a default server) and gets the Modify rights on the app folders that the pool identity got before. Without the option, nothing changes: each pool runs as its own ApplicationPoolIdentity.

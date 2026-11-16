@@ -22,9 +22,31 @@ public sealed class VerificationService
 
         try
         {
-            await using var conn = await SqlConnectionFactory.OpenAsync(SqlConnectionFactory.AppLogin(c, c.DatabaseName), token);
-            object? n = await SqlConnectionFactory.ScalarAsync(conn, "SELECT COUNT(*) FROM dbo.SystemSettings;", token);
-            Log(LogLevel.Success, $"Database: login {c.AppLogin} can read {c.DatabaseName} ({n} system settings).");
+            // A SQL login is tried for real. With Windows authentication the
+            // wizard can't sign in as the app pool account itself, so it
+            // checks from its own connection that the account's login has
+            // full rights in the database; the sites answering below is the
+            // rest of the proof.
+            await using var conn = await SqlConnectionFactory.OpenAsync(
+                c.AppsUseWindowsAuth ? SqlConnectionFactory.Admin(c, c.DatabaseName) : SqlConnectionFactory.AppLogin(c, c.DatabaseName), token);
+            if (c.AppsUseWindowsAuth)
+            {
+                string login = WindowsLogon.DownLevelName(c.AppDbPrincipal);
+                object? rights = await SqlConnectionFactory.ScalarAsync(conn,
+                    "SELECT COUNT(*) FROM sys.database_principals p WHERE p.sid = SUSER_SID(@l) AND (p.name = N'dbo' OR EXISTS (" +
+                    "SELECT 1 FROM sys.database_role_members m JOIN sys.database_principals r ON r.principal_id = m.role_principal_id " +
+                    "WHERE m.member_principal_id = p.principal_id AND r.name = N'db_owner'));", token, ("@l", login));
+                if (Convert.ToInt32(rights ?? 0) == 0 && c.LeaveDatabaseAlone)
+                    Log(LogLevel.Warning, $"Database: could not confirm {login}'s rights in {c.DatabaseName} from here (see pre-flight). The sites answering below is the check that counts.");
+                else if (Convert.ToInt32(rights ?? 0) == 0)
+                    throw new InvalidOperationException($"Windows login {login} has no db_owner user in {c.DatabaseName}.");
+                else Log(LogLevel.Success, $"Database: Windows login {login} has full rights in {c.DatabaseName} (the apps sign in as it; no password is stored).");
+            }
+            else
+            {
+                object? n = await SqlConnectionFactory.ScalarAsync(conn, "SELECT COUNT(*) FROM dbo.SystemSettings;", token);
+                Log(LogLevel.Success, $"Database: login {c.AppLogin} can read {c.DatabaseName} ({n} system settings).");
+            }
             lines.Add("Database login: OK");
 
             if (c.IsEnabled(GraniteComponent.Custodian))
@@ -48,7 +70,7 @@ public sealed class VerificationService
         }
         catch (Exception ex)
         {
-            Log(LogLevel.Error, $"Database check failed for login {c.AppLogin}: {ex.Message}");
+            Log(LogLevel.Error, $"Database check failed for login {c.AppDbPrincipal}: {ex.Message}");
             lines.Add("Database login: FAILED");
             failed = true;
         }

@@ -131,8 +131,10 @@ public sealed class Step6InstallControl : WizardStepControl
         sb.AppendLine(c.DatabaseMode == DatabaseMode.CreateNew
             ? "  Mode             create a new, clean database"
             : "  Mode             use the existing database as it is (create script not run, data kept)");
-        sb.AppendLine($"  App login        {c.AppLogin} (db_owner)");
-        if (c.ResetExistingAppLoginPassword)
+        if (c.LeaveDatabaseAlone)
+            sb.AppendLine("  Changes          NONE: no login, user, script, token or setting is created or changed in SQL Server");
+        sb.AppendLine($"  Apps sign in as  {c.AppDbAccessText}{(c.LeaveDatabaseAlone ? " (must already have rights)" : ", db_owner")}");
+        if (c.ResetExistingAppLoginPassword && !c.AppsUseWindowsAuth)
             sb.AppendLine($"  !! If {c.AppLogin} already exists with another password, its password WILL BE CHANGED");
         if (c.DatabaseMode == DatabaseMode.CreateNew && c.DropExistingDatabase && c.LastSqlCheck?.DatabaseExists == true)
             sb.AppendLine($"  !! The existing {c.DatabaseName} database WILL BE DROPPED");
@@ -145,7 +147,9 @@ public sealed class Step6InstallControl : WizardStepControl
         sb.AppendLine(appHotfix.Count == 0
             ? "  Hotfix app files None in this release"
             : $"  Hotfix app files {Yn(c.ApplyHotfix)}  ({string.Join(", ", appHotfix)})");
-        if (c.IsEnabled(GraniteComponent.Custodian))
+        if (c.IsEnabled(GraniteComponent.Custodian) && c.LeaveDatabaseAlone)
+            sb.AppendLine("  Custodian token  left as the database has it");
+        else if (c.IsEnabled(GraniteComponent.Custodian))
         {
             var source = c.CustodianTokenSource;
             sb.AppendLine(source is null

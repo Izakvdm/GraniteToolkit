@@ -43,6 +43,20 @@ public sealed class Step3SqlServerControl : WizardStepControl
     private readonly TextBox _txtAppPassword2 = new() { Width = 200, UseSystemPasswordChar = true };
     private readonly Button _btnGenerate = MakeButton("Generate", 90, new Padding(6, 0, 0, 0));
     private readonly CheckBox _chkShow = new() { Text = "Show", AutoSize = true, Margin = new Padding(6, 4, 0, 0) };
+    private readonly CheckBox _chkLeaveDb = new()
+    {
+        Text = "Leave the database exactly as it is: the wizard changes nothing in SQL Server (no login, user, script, token or setting) and needs no server rights. It only checks that the apps' sign-in already works.",
+        AutoSize = true,
+        MaximumSize = new Size(640, 0),
+        Margin = new Padding(0, 0, 0, 8)
+    };
+    private readonly CheckBox _chkAppsWindows = new()
+    {
+        Text = "The apps sign in with Windows authentication instead, as the app pool account (entered on the Websites step). No SQL login or password is used.",
+        AutoSize = true,
+        MaximumSize = new Size(640, 0),
+        Margin = new Padding(0, 4, 0, 4)
+    };
     private readonly CheckBox _chkResetPassword = new()
     {
         Text = "If this login already exists with a different password, change its password to this one (anything else using the login will need the new password)",
@@ -106,8 +120,10 @@ public sealed class Step3SqlServerControl : WizardStepControl
         page.Controls.Add(modeGroup);
         page.Controls.Add(MakeRow(MakeFieldLabel("Name:"), _cmbDatabase));
         page.Controls.Add(_lblDatabaseHint);
+        page.Controls.Add(_chkLeaveDb);
 
         page.Controls.Add(MakeFieldLabel("SQL login the Granite apps use (created if it doesn't exist, made db_owner of the database):"));
+        page.Controls.Add(_chkAppsWindows);
         page.Controls.Add(MakeRow(MakeFieldLabel("Login:"), _txtAppLogin));
         page.Controls.Add(MakeRow(MakeFieldLabel("Password:"), _txtAppPassword, _btnGenerate, _chkShow));
         page.Controls.Add(MakeRow(MakeFieldLabel("Confirm:"), _txtAppPassword2));
@@ -127,6 +143,8 @@ public sealed class Step3SqlServerControl : WizardStepControl
         _ = RefreshServersAsync();
 
         _btnRefreshServers.Click += async (_, _) => await RefreshServersAsync();
+        _chkAppsWindows.CheckedChanged += (_, _) => UpdateAppLoginFields();
+        _chkLeaveDb.CheckedChanged += (_, _) => { UpdateModeFields(); UpdateAppLoginFields(); };
         _rbWindows.CheckedChanged += (_, _) => UpdateAuthFields();
         _rbSql.CheckedChanged += (_, _) => UpdateAuthFields();
         _btnTest.Click += async (_, _) => await TestAsync();
@@ -216,14 +234,29 @@ public sealed class Step3SqlServerControl : WizardStepControl
         bool isNew = _rbCreateNew.Checked;
         bool wasLoading = _loading;
         _loading = true;
-        _chkDbHotfix.Checked = _hasDbHotfix && (_dbHotfixChoice ?? isNew);
-        _chkDbHotfix.Enabled = _hasDbHotfix;
+        // "Leave the database as it is" only exists for an existing database, and rules the scripts out.
+        _chkLeaveDb.Enabled = !isNew;
+        if (isNew) _chkLeaveDb.Checked = false;
+        bool leave = _chkLeaveDb.Checked;
+        _chkDbHotfix.Checked = _hasDbHotfix && !leave && (_dbHotfixChoice ?? isNew);
+        _chkDbHotfix.Enabled = _hasDbHotfix && !leave;
         _loading = wasLoading;
         _chkDrop.Enabled = isNew;
         if (!isNew) _chkDrop.Checked = false;
         _lblDatabaseHint.Text = isNew
             ? "A new database with this name is created. If one already exists the install stops, unless \"Drop and recreate\" is ticked."
             : "Pick from the list (filled after Test Connection with the databases on this server that have Granite's tables) or type a name. Its data is left as it is; the app login is made db_owner of it.";
+    }
+
+    /// <summary>With Windows authentication for the apps there is no SQL login to name or give a password.</summary>
+    private void UpdateAppLoginFields()
+    {
+        bool sqlLogin = !_chkAppsWindows.Checked;
+        foreach (Control control in new Control[] { _txtAppLogin, _txtAppPassword, _txtAppPassword2, _btnGenerate, _chkShow, _chkResetPassword })
+            control.Enabled = sqlLogin;
+        // Changing a login's password is a change in SQL Server.
+        if (_chkLeaveDb.Checked) { _chkResetPassword.Enabled = false; _btnGenerate.Enabled = false; }
+        if (!sqlLogin || _chkLeaveDb.Checked) _chkResetPassword.Checked = false;
     }
 
     private void UpdateAuthFields()
@@ -252,7 +285,24 @@ public sealed class Step3SqlServerControl : WizardStepControl
             lines.AddRange(SqlServerInspector.Warnings(info, _context).Select(w => (w, Color.DarkOrange)));
 
             _appLoginVerifiedFor = null;
-            if (info.AppLoginExists)
+            if (_context.AppsUseWindowsAuth)
+            {
+                lines.Add(("The apps will sign in with Windows authentication, as the app pool account from the Websites step. Its login is created in SQL Server during the install.", Color.SeaGreen));
+            }
+            else if (_context.LeaveDatabaseAlone)
+            {
+                if (string.IsNullOrEmpty(_context.AppPassword))
+                {
+                    lines.Add(($"Enter the existing password of login {_context.AppLogin} below and test again. The database is being left as it is, so the login must already work.", Color.Firebrick));
+                }
+                else
+                {
+                    var (ok, message) = await SqlServerInspector.CheckAppLoginOpensDatabaseAsync(_context, CancellationToken.None);
+                    lines.Add((message, ok ? Color.SeaGreen : Color.Firebrick));
+                    if (ok) _appLoginVerifiedFor = _context.AppPassword;
+                }
+            }
+            else if (info.AppLoginExists)
             {
                 if (string.IsNullOrEmpty(_context.AppPassword))
                 {
@@ -305,6 +355,9 @@ public sealed class Step3SqlServerControl : WizardStepControl
         _chkDrop.Checked = context.DropExistingDatabase;
         _chkHotfix.Checked = context.ApplyHotfix;
         _chkResetPassword.Checked = context.ResetExistingAppLoginPassword;
+        _chkAppsWindows.Checked = context.AppsUseWindowsAuth;
+        _chkLeaveDb.Checked = context.LeaveDatabaseAlone;
+        UpdateAppLoginFields();
         _txtTokenFile.Text = context.CustodianTokenFile;
         DescribeHotfix(context);
         DescribeToken();
@@ -364,7 +417,9 @@ public sealed class Step3SqlServerControl : WizardStepControl
         context.DropExistingDatabase = _chkDrop.Checked && !_rbUseExisting.Checked;
         context.ApplyHotfix = _chkHotfix.Checked;
         context.DatabaseHotfixChoice = _dbHotfixChoice;
-        context.ResetExistingAppLoginPassword = _chkResetPassword.Checked;
+        context.AppsUseWindowsAuth = _chkAppsWindows.Checked;
+        context.DatabaseReadOnly = _chkLeaveDb.Checked && _rbUseExisting.Checked;
+        context.ResetExistingAppLoginPassword = _chkResetPassword.Checked && !_chkAppsWindows.Checked && !context.DatabaseReadOnly;
     }
 
     public override bool ValidateStep(InstallContext context, out string error)
@@ -376,10 +431,13 @@ public sealed class Step3SqlServerControl : WizardStepControl
         if (context.SqlAuth == SqlAuthMode.SqlLogin && string.IsNullOrWhiteSpace(context.SqlAdminUser)) { error = "Enter the SQL login to connect as."; return false; }
         if (!System.Text.RegularExpressions.Regex.IsMatch(context.DatabaseName, @"^[A-Za-z_][A-Za-z0-9_\-]{0,100}$"))
         { error = "Use a plain database name: letters, digits, _ and -, starting with a letter."; return false; }
-        if (!System.Text.RegularExpressions.Regex.IsMatch(context.AppLogin, @"^[A-Za-z_][A-Za-z0-9_\-\.]{0,100}$"))
+        if (!context.AppsUseWindowsAuth && !System.Text.RegularExpressions.Regex.IsMatch(context.AppLogin, @"^[A-Za-z_][A-Za-z0-9_\-\.]{0,100}$"))
         { error = "Use a plain login name: letters, digits, _ - and ., starting with a letter."; return false; }
-        if (string.IsNullOrEmpty(context.AppPassword)) { error = "Enter a password for the app login (or click Generate)."; return false; }
-        if (context.AppPassword != _txtAppPassword2.Text) { error = "The two app login passwords don't match."; return false; }
+        if (!context.AppsUseWindowsAuth)
+        {
+            if (string.IsNullOrEmpty(context.AppPassword)) { error = "Enter a password for the app login (or click Generate), or tick Windows authentication for the apps."; return false; }
+            if (context.AppPassword != _txtAppPassword2.Text) { error = "The two app login passwords don't match."; return false; }
+        }
 
         if (context.IsEnabled(GraniteComponent.Custodian) && context.CustodianTokenFile.Length > 0)
         {
@@ -394,7 +452,12 @@ public sealed class Step3SqlServerControl : WizardStepControl
         var blockers = SqlServerInspector.Blockers(context.LastSqlCheck, context);
         if (blockers.Count > 0) { error = string.Join(Environment.NewLine + Environment.NewLine, blockers); return false; }
 
-        if (context.LastSqlCheck.AppLoginExists && _appLoginVerifiedFor != context.AppPassword)
+        if (!context.AppsUseWindowsAuth && context.LeaveDatabaseAlone && _appLoginVerifiedFor != context.AppPassword)
+        {
+            error = $"The database is being left as it is, so login {context.AppLogin} must already work. Enter its password and click Test Connection.";
+            return false;
+        }
+        if (!context.AppsUseWindowsAuth && context.LastSqlCheck.AppLoginExists && _appLoginVerifiedFor != context.AppPassword)
         {
             if (!context.ResetExistingAppLoginPassword)
             {

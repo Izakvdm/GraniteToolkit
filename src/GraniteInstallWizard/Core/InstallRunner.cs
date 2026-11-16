@@ -211,6 +211,9 @@ public sealed class InstallRunner
             }
         }
 
+        // Apps on Windows authentication (v0.11.0) need the app pool account.
+        errors.AddRange(SqlServerInspector.WindowsAuthProblems(c, Environment.MachineName));
+
         // SQL Server
         try
         {
@@ -218,7 +221,31 @@ public sealed class InstallRunner
             Log(LogLevel.Success, $"SQL Server {info.Version}, connected as {info.ConnectedAs}.");
             errors.AddRange(SqlServerInspector.Blockers(info, c));
             warnings.AddRange(SqlServerInspector.Warnings(info, c));
-            if (info.AppLoginExists)
+            if (c.LeaveDatabaseAlone && info.DatabaseExists && info.DatabaseLooksLikeGranite)
+            {
+                // Nothing will be created, so the apps' sign-in has to work already.
+                if (!c.AppsUseWindowsAuth)
+                {
+                    var (ok, message) = await SqlServerInspector.CheckAppLoginOpensDatabaseAsync(c, token);
+                    if (ok) Log(LogLevel.Success, message); else errors.Add(message);
+                }
+                else if (c.AppPoolAccountName is string poolLogin && OperatingSystem.IsWindows())
+                {
+                    string login = WindowsLogon.DownLevelName(poolLogin);
+                    if (WindowsLogon.IsCurrentUser(login) && c.SqlAuth == SqlAuthMode.Windows)
+                    {
+                        if (await SqlServerInspector.CurrentUserHasFullRightsAsync(c, token))
+                            Log(LogLevel.Success, $"{login} (the account running this wizard, and the app pool account) has full rights in {c.DatabaseName}.");
+                        else
+                            errors.Add($"{login} is not db_owner of {c.DatabaseName}. The Granite apps sign in as it and need that; the database is being left as it is, so ask the DBA.");
+                    }
+                    else if (await SqlServerInspector.PrincipalHasFullRightsAsync(c, login, token))
+                        Log(LogLevel.Success, $"{login} has full rights in {c.DatabaseName}.");
+                    else
+                        warnings.Add($"Could not confirm that {login} has rights in {c.DatabaseName} (it may get them through a Windows group, which can't be checked from here). The database is being left as it is, so if the sites can't sign in after the install, ask the DBA to make it db_owner.");
+                }
+            }
+            else if (info.AppLoginExists && !c.AppsUseWindowsAuth)
             {
                 var (ok, message) = await SqlServerInspector.CheckExistingAppLoginAsync(c, token);
                 if (ok) Log(LogLevel.Success, message);
@@ -431,7 +458,7 @@ public sealed class InstallRunner
         sb.AppendLine($"Install folder:   {c.InstallRoot}");
         sb.AppendLine($"SQL Server:       {c.SqlServer}");
         sb.AppendLine($"Database:         {c.DatabaseName} ({(c.DatabaseMode == DatabaseMode.CreateNew ? "created new" : "existing, data kept")})");
-        sb.AppendLine($"App SQL login:    {c.AppLogin}");
+        sb.AppendLine($"Apps sign in as:  {c.AppDbAccessText}");
         sb.AppendLine($"App pools run as: {c.AppPoolIdentityText}");
         sb.AppendLine($"Certificate:      {state.Thumbprint}");
         if (state.CertFile is not null) sb.AppendLine($"Certificate file: {state.CertFile}");

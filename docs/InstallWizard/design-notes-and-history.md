@@ -120,6 +120,20 @@ It does not verify SQL execution, DISM, installers, certificates, IIS, firewall 
 
 ## History
 
+### 2026-11-16: the apps on Windows authentication (v0.11.0)
+
+Craig, the same day as v0.10.0: the client's SQL Server takes Windows authentication only, and the wizard insisted on a SQL login and blocked the install on a Windows-only server. This is what the named account was for.
+
+- **One switch on Step 3**, `AppsUseWindowsAuth`. The principal is the app pool account (`AppDbPrincipal`), so the Websites step's option becomes required; `SqlServerInspector.WindowsAuthProblems` is checked there and at pre-flight. Not offered with ApplicationPoolIdentity: `IIS AppPool\<name>` logins only work for a local SQL Server and there would be one per pool.
+- **Connection strings**: `ConnectionStringFormatter.ForAppIntegrated`, "Integrated Security=True" (the classic keyword, as for the rest), same extras. Custodian's `Granite_Test` too. The Custodian token tool and DB Switcher already read integrated connection strings.
+- **SQL side**: login found by `SUSER_SID`, created `FROM WINDOWS` under its DOMAIN\user name (`WindowsLogon.DownLevelName` turns user@domain into it). User mapping is the existing code. New: a login that owns the database comes back as `dbo`, which can't be added to a role, so that case is logged and skipped. It happens when the app pool account is the account running the wizard.
+- **Verify**: no impersonation (a network-logon token can't reach a remote SQL Server anyway). The wizard's own connection checks the login is dbo or in db_owner.
+- **BarTender** is blocked with this option until its service account can be set.
+
+- **"Leave the database exactly as it is"** (`DatabaseReadOnly`, in effect only with an existing database: `LeaveDatabaseAlone`). Craig again: the database exists, his Windows user is dbo, he is not sysadmin and wants nothing changed in it. `DatabaseInstaller.RunAsync` returns at once, so nothing is run, including the Custodian token and `SSRSWebServiceUrl` upserts. The sysadmin blocker is skipped; every other check stays. Izak's rule was that all checks must pass, so the access check moved rather than went: pre-flight uses `CheckAppLoginOpensDatabaseAsync` (SQL login), `CurrentUserHasFullRightsAsync` (the app pool account is the account running the wizard; `IS_MEMBER` sees group membership) or `PrincipalHasFullRightsAsync` (another account; a miss is only a warning, since group-granted rights have no row).
+
+Not checked yet: the Granite apps themselves running on an integrated connection string (the release only ever ships SQL logins), a remote SQL Server with a domain account, and a gMSA.
+
 ### 2026-11-16: app pools as a specific Windows account (v0.10.0)
 
 Asked for by Craig for an install where policy requires a named account. Until now every pool was created with `identityType:ApplicationPoolIdentity` and there was nowhere to say otherwise.

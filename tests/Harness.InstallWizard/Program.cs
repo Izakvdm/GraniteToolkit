@@ -296,6 +296,61 @@ Check(!SqlServerInspector.Warnings(Info(true, true), db).Any(w => w.Contains("DR
 Check(SqlServerInspector.Blockers(Info(true, true, sysadmin: false, winOnly: true), db).Count == 2, "existing: not sysadmin and Windows-only auth both still block");
 Check(db.SqlCheckKey != new InstallContext { DatabaseName = "GraniteLive", DatabaseMode = DatabaseMode.CreateNew }.SqlCheckKey, "switching mode invalidates an earlier Test Connection");
 
+// Apps on Windows authentication (v0.11.0).
+string me = Environment.MachineName;
+var wa = new InstallContext { DatabaseName = "GraniteLive", DatabaseMode = DatabaseMode.UseExisting, SqlServer = @".\SQL2022" };
+Check(SqlServerInspector.Blockers(Info(true, true, winOnly: true), wa).Single().Contains("Windows authentication"), "Windows-only server, apps on a SQL login: blocked, and the message offers Windows authentication");
+wa.AppsUseWindowsAuth = true;
+Check(SqlServerInspector.Blockers(Info(true, true, winOnly: true), wa).Count == 0, "Windows-only server, apps on Windows authentication: go");
+Check(wa.SqlCheckKey != new InstallContext { DatabaseName = "GraniteLive", DatabaseMode = DatabaseMode.UseExisting, SqlServer = @".\SQL2022" }.SqlCheckKey, "switching the apps' authentication invalidates an earlier Test Connection");
+Check(SqlServerInspector.WindowsAuthProblems(new InstallContext(), me).Count == 0, "Windows authentication off: nothing to check");
+Check(SqlServerInspector.WindowsAuthProblems(wa, me).Single().Contains("Websites step"), "Windows authentication without an app pool account: blocked, pointing at the Websites step");
+wa.UseAppPoolAccount = true; wa.AppPoolUser = @".\svc_granite";
+Check(SqlServerInspector.WindowsAuthProblems(wa, me).Count == 0 && wa.AppDbPrincipal == me + @"\svc_granite", "local account and local SQL Server: go, signing in as MACHINE\\account");
+wa.SqlServer = @"OTHERSQL01\PROD";
+Check(SqlServerInspector.WindowsAuthProblems(wa, me).Single().Contains("local account"), "local account and SQL Server on another machine: blocked");
+wa.AppPoolUser = @"ACME\svc_granite";
+Check(SqlServerInspector.WindowsAuthProblems(wa, me).Count == 0 && wa.AppDbAccessText.Contains(@"ACME\svc_granite") && wa.AppDbAccessText.Contains("Windows authentication"), "domain account and remote SQL Server: go");
+wa.LabelPrinting = LabelPrintingProvider.BarTender;
+Check(SqlServerInspector.WindowsAuthProblems(wa, me).Single().Contains("BarTender"), "BarTender service (Local System) with Windows authentication: blocked");
+Check(new InstallContext().AppDbPrincipal == "Granite" && new InstallContext().AppDbAccessText == "Granite (SQL login)", "default: the apps use the SQL login");
+foreach (string local in new[] { ".", @".\SQLEXPRESS", "(local)", "localhost,1433", "tcp:" + me + @"\X", me.ToLowerInvariant(), me + ".acme.local", "127.0.0.1" })
+    Check(SqlServerInspector.IsLocalServer(local, me), $"local server: {local}");
+Check(!SqlServerInspector.IsLocalServer(@"OTHERSQL01\PROD", me) && !SqlServerInspector.IsLocalServer(me + "2", me), "another machine is not local");
+
+var integrated = new SqlClientBuilder(ConnectionStringFormatter.ForAppIntegrated(@"SRV01\SQL2022", "GraniteLive"));
+Check(integrated.IntegratedSecurity && integrated.UserID.Length == 0 && integrated.Password.Length == 0 && integrated.TrustServerCertificate && integrated.InitialCatalog == "GraniteLive", "Windows authentication connection string: Integrated Security, no user, no password");
+ctx.AppsUseWindowsAuth = true;
+foreach (var (key, name) in new[] { (GraniteComponent.BusinessApi, "CONNECTION"), (GraniteComponent.Custodian, "CONNECTION"), (GraniteComponent.ProcessApp, "ConnectionString") })
+{
+    var rewritten = Rewrite(key, out var waResult);
+    var waConn = new SqlClientBuilder(ConnStr(rewritten, name));
+    Check(waConn.IntegratedSecurity && waConn.Password.Length == 0 && !waResult.Json.Contains("p@ss") && !ConnStr(rewritten, name).Contains("User ID"), $"{key}: Windows authentication, and the SQL password is nowhere in appsettings.json");
+    if (key == GraniteComponent.BusinessApi) Check(waConn.MaxPoolSize == 25 && waConn.MinPoolSize == 5, "Business API on Windows authentication keeps its pool sizes");
+}
+ctx.AppsUseWindowsAuth = false;
+var waProfile = new InstallContext();
+InstallProfile.FromJson(InstallProfile.From(wa, "v0.11.0").ToJson()).ApplyTo(waProfile);
+Check(waProfile.AppsUseWindowsAuth && waProfile.UseAppPoolAccount && waProfile.AppPoolUser == @"ACME\svc_granite", "profile round-trips Windows authentication for the apps");
+// "Leave the database exactly as it is" (v0.11.0): no server rights needed, nothing run.
+var ro = new InstallContext { DatabaseName = "GraniteLive", DatabaseMode = DatabaseMode.UseExisting, ReleaseFolder = release, DatabaseHotfixChoice = true };
+Check(SqlServerInspector.Blockers(Info(true, true, sysadmin: false), ro).Single().Contains("Leave the database exactly as it is"), "existing database, not sysadmin: blocked, and the message offers leaving the database alone");
+ro.DatabaseReadOnly = true;
+Check(ro.LeaveDatabaseAlone && SqlServerInspector.Blockers(Info(true, true, sysadmin: false), ro).Count == 0, "database left alone: sysadmin is not needed");
+Check(!ro.ApplyDatabaseHotfix, "database left alone: the Hotfix database scripts are never run, even when chosen");
+Check(SqlServerInspector.Blockers(Info(false, false, sysadmin: false), ro).Single().Contains("doesn't exist"), "database left alone: it still has to exist");
+Check(SqlServerInspector.Blockers(Info(true, false, sysadmin: false), ro).Single().Contains("doesn't look like a Granite database"), "database left alone: it still has to be a Granite database");
+Check(ro.SqlCheckKey != new InstallContext { DatabaseName = "GraniteLive", DatabaseMode = DatabaseMode.UseExisting }.SqlCheckKey, "ticking it invalidates an earlier Test Connection");
+var roProfile = new InstallContext();
+InstallProfile.FromJson(InstallProfile.From(ro, "v0.11.0").ToJson()).ApplyTo(roProfile);
+Check(roProfile.LeaveDatabaseAlone, "profile round-trips \"leave the database as it is\"");
+ro.DatabaseMode = DatabaseMode.CreateNew;
+Check(!ro.LeaveDatabaseAlone && SqlServerInspector.Blockers(Info(false, false, sysadmin: false), ro).Count == 1, "a new database is never \"left alone\": sysadmin is still needed");
+
+var waOld = new InstallContext { AppsUseWindowsAuth = true };
+InstallProfile.FromJson("{\"SqlServer\":\"OLD\"}").ApplyTo(waOld);
+Check(waOld.AppsUseWindowsAuth, "a profile from before v0.11.0 leaves the apps' authentication as it is");
+
 var modeProfile = new InstallContext();
 InstallProfile.FromJson(InstallProfile.From(db, "v0.2.1").ToJson()).ApplyTo(modeProfile);
 Check(modeProfile.DatabaseMode == DatabaseMode.UseExisting && modeProfile.ApplyDatabaseHotfix, "profile carries the database mode and the hotfix-scripts choice");

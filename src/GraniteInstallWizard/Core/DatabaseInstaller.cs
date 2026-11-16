@@ -18,6 +18,16 @@ public sealed class DatabaseInstaller
 
     public async Task RunAsync(InstallContext c, CancellationToken token)
     {
+        if (c.LeaveDatabaseAlone)
+        {
+            // Step 3: "Leave the database exactly as it is". Pre-flight has
+            // already checked, read-only, that the apps' sign-in works.
+            Log(LogLevel.Info, $"Database {c.DatabaseName} is left exactly as it is: no login, user, role membership, script, Custodian token or setting is created or changed.");
+            if (c.IsEnabled(GraniteComponent.Custodian))
+                Log(LogLevel.Info, "Custodian uses whatever token and Report Server address the database already holds.");
+            return;
+        }
+
         var variables = new Dictionary<string, string>
         {
             ["DatabaseName"] = c.DatabaseName,
@@ -93,14 +103,17 @@ public sealed class DatabaseInstaller
         {
             if (reportServerUrl is not null)
                 Log(LogLevel.DryRun, $"Would set Custodian's {ReportServerSetting.Key} to {reportServerUrl} if it's empty.");
-            Log(LogLevel.DryRun, c.ResetExistingAppLoginPassword
-                ? $"Would create SQL login {c.AppLogin} if it doesn't exist, or change its password to the one entered if it exists with a different one."
-                : $"Would create SQL login {c.AppLogin} if it doesn't exist.");
+            if (c.AppsUseWindowsAuth)
+                Log(LogLevel.DryRun, $"Would create the Windows login {c.AppDbPrincipal} in SQL Server if it doesn't exist (no password: the apps sign in as the app pool account).");
+            else
+                Log(LogLevel.DryRun, c.ResetExistingAppLoginPassword
+                    ? $"Would create SQL login {c.AppLogin} if it doesn't exist, or change its password to the one entered if it exists with a different one."
+                    : $"Would create SQL login {c.AppLogin} if it doesn't exist.");
             if (create is not null)
                 Log(LogLevel.DryRun, $"Would run GraniteDatabase_Create.sql as {c.DatabaseName} ({create.Batches.Count} batches).");
             else
                 Log(LogLevel.DryRun, $"Would use the existing database {c.DatabaseName} as it is (create script not run, data kept).");
-            Log(LogLevel.DryRun, $"Would map login {c.AppLogin} into {c.DatabaseName} as db_owner.");
+            Log(LogLevel.DryRun, $"Would map login {c.AppDbPrincipal} into {c.DatabaseName} as db_owner.");
             foreach (var (label, script) in hotfixScripts)
                 Log(LogLevel.DryRun, $"Would run {label} ({script.Batches.Count} batch{(script.Batches.Count == 1 ? "" : "es")}).");
             if (tokenValues is not null)
@@ -110,12 +123,34 @@ public sealed class DatabaseInstaller
             return;
         }
 
+        // The server principal the apps sign in as. With Windows
+        // authentication (v0.11.0) that is the app pool account, in the
+        // DOMAIN\user form CREATE LOGIN ... FROM WINDOWS needs.
+        string appLogin = c.AppsUseWindowsAuth ? WindowsLogon.DownLevelName(c.AppDbPrincipal) : c.AppLogin;
+
         await using (SqlConnection master = await SqlConnectionFactory.OpenAsync(SqlConnectionFactory.Admin(c), token))
         {
             // 1. App login first, so a failure here comes before the long script.
-            bool loginExists = Convert.ToInt32(await SqlConnectionFactory.ScalarAsync(master,
-                "SELECT COUNT(*) FROM sys.server_principals WHERE name = @l;", token, ("@l", c.AppLogin)) ?? 0) > 0;
-            if (!loginExists)
+            if (c.AppsUseWindowsAuth)
+            {
+                // Looked up by SID: SUSER_SID resolves a Windows account even
+                // before it has a login, and the name's spelling can differ.
+                bool windowsLoginExists = Convert.ToInt32(await SqlConnectionFactory.ScalarAsync(master,
+                    "SELECT COUNT(*) FROM sys.server_principals WHERE sid = SUSER_SID(@l);", token, ("@l", appLogin)) ?? 0) > 0;
+                if (windowsLoginExists)
+                {
+                    Log(LogLevel.Info, $"Windows login {appLogin} already exists in SQL Server; reusing it.");
+                }
+                else
+                {
+                    Log(LogLevel.Info, $"Creating Windows login {appLogin} in SQL Server...");
+                    await SqlConnectionFactory.ExecuteAsync(master,
+                        "DECLARE @s nvarchar(max) = N'CREATE LOGIN ' + QUOTENAME(@l) + N' FROM WINDOWS WITH DEFAULT_DATABASE = [master]'; EXEC (@s);",
+                        token, ("@l", appLogin));
+                    Log(LogLevel.Success, $"Windows login {appLogin} created.");
+                }
+            }
+            else if (!await SqlLoginExistsAsync(master, c.AppLogin, token))
             {
                 Log(LogLevel.Info, $"Creating SQL login {c.AppLogin}...");
                 // Built with QUOTENAME inside T-SQL so neither the name nor the
@@ -162,22 +197,32 @@ public sealed class DatabaseInstaller
         await using (SqlConnection db = await SqlConnectionFactory.OpenAsync(SqlConnectionFactory.Admin(c, c.DatabaseName), token))
         {
             string? user = (string?)await SqlConnectionFactory.ScalarAsync(db,
-                "SELECT name FROM sys.database_principals WHERE sid = SUSER_SID(@l);", token, ("@l", c.AppLogin));
+                "SELECT name FROM sys.database_principals WHERE sid = SUSER_SID(@l);", token, ("@l", appLogin));
             if (user is null)
             {
-                user = c.AppLogin;
+                user = appLogin;
                 bool taken = Convert.ToInt32(await SqlConnectionFactory.ScalarAsync(db,
                     "SELECT COUNT(*) FROM sys.database_principals WHERE name = @n;", token, ("@n", user)) ?? 0) > 0;
-                if (taken) user = c.AppLogin + "_App";
-                Log(LogLevel.Info, $"Creating database user {user} for login {c.AppLogin}...");
+                if (taken) user = appLogin + "_App";
+                Log(LogLevel.Info, $"Creating database user {user} for login {appLogin}...");
                 await SqlConnectionFactory.ExecuteAsync(db,
                     "DECLARE @s nvarchar(max) = N'CREATE USER ' + QUOTENAME(@u) + N' FOR LOGIN ' + QUOTENAME(@l) + N' WITH DEFAULT_SCHEMA = [dbo]'; EXEC (@s);",
-                    token, ("@u", user), ("@l", c.AppLogin));
+                    token, ("@u", user), ("@l", appLogin));
             }
-            await SqlConnectionFactory.ExecuteAsync(db,
-                "DECLARE @s nvarchar(max) = N'ALTER ROLE [db_owner] ADD MEMBER ' + QUOTENAME(@u); EXEC (@s);",
-                token, ("@u", user));
-            Log(LogLevel.Success, $"Login {c.AppLogin} is db_owner of {c.DatabaseName} (database user {user}).");
+            if (string.Equals(user, "dbo", StringComparison.OrdinalIgnoreCase))
+            {
+                // The login owns the database (it created it, as the account
+                // running this wizard), so it already has every right, and
+                // SQL Server refuses to add dbo to a role.
+                Log(LogLevel.Success, $"Login {appLogin} owns {c.DatabaseName} (dbo), so it already has full rights there.");
+            }
+            else
+            {
+                await SqlConnectionFactory.ExecuteAsync(db,
+                    "DECLARE @s nvarchar(max) = N'ALTER ROLE [db_owner] ADD MEMBER ' + QUOTENAME(@u); EXEC (@s);",
+                    token, ("@u", user));
+                Log(LogLevel.Success, $"Login {appLogin} is db_owner of {c.DatabaseName} (database user {user}).");
+            }
 
             // 4. Hotfix scripts (if chosen), each starting in the Granite database.
             foreach (var (label, script) in hotfixScripts)
@@ -225,6 +270,10 @@ public sealed class DatabaseInstaller
             }
         }
     }
+
+    private static async Task<bool> SqlLoginExistsAsync(SqlConnection master, string login, CancellationToken token) =>
+        Convert.ToInt32(await SqlConnectionFactory.ScalarAsync(master,
+            "SELECT COUNT(*) FROM sys.server_principals WHERE name = @l;", token, ("@l", login)) ?? 0) > 0;
 
     /// <summary>
     /// Runs batches in order and stops at the first failure (what the
