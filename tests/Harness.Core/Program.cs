@@ -310,5 +310,87 @@ Check(Enum.GetNames<LogLevel>().SequenceEqual(new[] { "Info", "Success", "Warnin
     Check(AppPoolAccount.Problems(true, @"ACME\sv:c", "x").Count == 1 && AppPoolAccount.Problems(true, "ACME\\sv\"c", "x").Count == 1, "characters Windows doesn't allow refused");
 }
 
+// ---- Remove install: what belongs to an install, and what never does (toolkit 0.5.0) ----
+{
+    const string root = @"C:\Program Files\GraniteWMS";
+    var protectedFolders = new[] { @"C:\Windows", @"C:\Program Files", @"C:\ProgramData", @"C:\inetpub", @"C:\inetpub\wwwroot", @"C:\Users" };
+    IisSite S(string name, int id, params int[] ports) => new(name, id, ports.Select(p => new IisBinding("https", "*", p, "")).ToList());
+    var rmSites = new[] { S("Default Web Site", 1, 443), S("Granite WebDesktop", 2, 40099), S("Granite Business API", 3, 40081), S("Granite Scheduler", 4, 40093), S("Other App", 5, 40081), S("Granite WebDesktop V7", 6, 40199) };
+    var rmApps = new[]
+    {
+        new IisApp("Default Web Site/", "Default Web Site", "DefaultAppPool", "/"),
+        new IisApp("Granite WebDesktop/", "Granite WebDesktop", "Granite WebDesktop", "/"),
+        new IisApp("Granite Business API/", "Granite Business API", "Granite Business API", "/"),
+        new IisApp("Granite Scheduler/", "Granite Scheduler", "SharedPool", "/"),
+        new IisApp("Other App/", "Other App", "SharedPool", "/"),
+        new IisApp("Granite WebDesktop V7/", "Granite WebDesktop V7", "Granite WebDesktop V7", "/")
+    };
+    var rmVdirs = new[]
+    {
+        new IisVdir("Default Web Site/", "/", @"%SystemDrive%\inetpub\wwwroot"),
+        new IisVdir("Granite WebDesktop/", "/", root + @"\GraniteWebdesktop"),
+        new IisVdir("Granite Business API/", "/", @"c:\program files\granitewms\GraniteBusinessAPI\"),
+        new IisVdir("Granite Scheduler/", "/", root + @"\GraniteScheduler"),
+        new IisVdir("Other App/", "/", @"D:\Apps\Other"),
+        new IisVdir("Granite WebDesktop V7/", "/", @"C:\Program Files\GraniteWMSVersion7\GraniteWebdesktop")
+    };
+    var rmServices = new[]
+    {
+        new ServiceOnServer("granite-elasticsearch-x64", "\"" + root + @"\GraniteTelemetry\elasticsearch\bin\elasticsearch-service-x64.exe"" //RS//granite-elasticsearch-x64"),
+        new ServiceOnServer("granite-jaeger-ui", @"C:\Tools\nssm.exe " + root + @"\GraniteTelemetry\Jaeger\jaeger-query.exe"),
+        new ServiceOnServer("granite-jaeger-collector", root + @"\GraniteTelemetry\nssm\nssm.exe"),
+        new ServiceOnServer("Spooler", @"C:\Windows\System32\spoolsv.exe"),
+        new ServiceOnServer("OtherGranite", @"C:\Program Files\GraniteWMSVersion7\GraniteTelemetry\x.exe")
+    };
+    string Expand(string p) => p.Replace("%SystemDrive%", "C:");
+
+    var plan = RemovalPlan.Build(root, rmSites, rmApps, rmVdirs, rmServices, hasInstallProfile: true, protectedFolders, Expand);
+    Check(plan.CanRun && plan.InstalledByWizard, "wizard install: can be removed");
+    Check(plan.Sites.Select(s => s.SiteName).SequenceEqual(new[] { "Granite WebDesktop", "Granite Business API", "Granite Scheduler" }),
+        "sites in the folder are found by path, any case, trailing slash or not, Scheduler included; the V7 install next door and other sites are not");
+    Check(plan.Sites[0].AppPools.SequenceEqual(new[] { "Granite WebDesktop" }) && plan.Sites[0].SharedPools.Count == 0, "a site's own app pool goes with it");
+    Check(plan.Sites[2].AppPools.Count == 0 && plan.Sites[2].SharedPools.SequenceEqual(new[] { "SharedPool" }) && plan.LeftAlone.Any(l => l.Contains("SharedPool")),
+        "an app pool another site also uses stays, and the plan says so");
+    Check(plan.SharedPorts.SequenceEqual(new[] { 40081 }) && plan.Ports.SequenceEqual(new[] { 40093, 40099 }) && plan.LeftAlone.Any(l => l.Contains("40081")),
+        "a port another site also listens on keeps its HTTPS binding and firewall rule");
+    Check(plan.Services.SequenceEqual(new[] { "granite-jaeger-collector", "granite-jaeger-ui", "granite-elasticsearch-x64" }),
+        "services started from the folder (directly or through NSSM), Elasticsearch last; other services are not touched");
+    Check(plan.Folders.SequenceEqual(new[] { root }), "wizard install: the whole install folder");
+    Check(plan.LeftAlone.Any(l => l.Contains("database")) && plan.LeftAlone.Any(l => l.Contains("certificate")), "database and certificate are always listed as left alone");
+    var described = plan.Describe(deleteFolders: false, ".bak-x");
+    Check(described.Any(l => l.Contains("FOLDERS RENAMED")) && plan.Describe(true, "").Any(l => l.Contains("DELETED (permanently)")), "the description says rename or delete");
+    Check(RemovalPlan.CandidateFirewallRules(new[] { 40099 }).Contains("Granite WMS - Web Desktop (40099)") && RemovalPlan.CandidateFirewallRules(new[] { 40099 }).Count == RemovalPlan.FirewallRuleTitles.Count,
+        "firewall rules are looked for by the wizard's own rule names only");
+
+    var byHand = RemovalPlan.Build(root, rmSites, rmApps, rmVdirs, rmServices, hasInstallProfile: false, protectedFolders, Expand);
+    Check(byHand.CanRun && !byHand.InstalledByWizard && byHand.Folders.Count == 3 && byHand.Folders.All(f => f.Length > root.Length) && byHand.LeftAlone.Any(l => l.Contains("wasn't made by the Install Wizard")),
+        "install not made by the wizard: only the sites' own folders, and it is marked as such");
+    Check(byHand.Describe(false, "x")[0].Contains("NOT installed by the Install Wizard"), "the description marks a hand-built install");
+
+    var flat = RemovalPlan.Build(@"C:\Granite", new[] { S("G", 1, 40099) }, new[] { new IisApp("G/", "G", "G", "/") }, new[] { new IisVdir("G/", "/", @"C:\Granite") },
+        Array.Empty<ServiceOnServer>(), hasInstallProfile: false, protectedFolders);
+    Check(!flat.CanRun && flat.Problems.Single().Contains("by hand"), "hand-built site whose folder is the install folder itself: refused");
+
+    var reaching = rmVdirs.Append(new IisVdir("Other App/reports", "/", root + @"\Reports")).ToArray();
+    var blocked = RemovalPlan.Build(root, rmSites, rmApps, reaching, rmServices, true, protectedFolders, Expand);
+    Check(!blocked.CanRun && blocked.Problems.Single().Contains("Other App"), "another site with a virtual directory inside the folder: refused, naming it");
+
+    Check(!RemovalPlan.Build(@"C:\Empty\Folder", rmSites, rmApps, rmVdirs, rmServices, true, protectedFolders, Expand).CanRun, "a folder nothing runs from: nothing to remove");
+    foreach (string unsafeRoot in new[] { "", @"C:\", "C:", @"C:\Windows", @"c:\program files\", @"C:\inetpub\wwwroot", @"\\server\share\Granite", @"C:\Users" })
+        Check(RemovalPlan.UnsafeRootReason(unsafeRoot, protectedFolders) is not null, $"never an install folder: \"{unsafeRoot}\"");
+    Check(RemovalPlan.UnsafeRootReason(root, protectedFolders) is null && RemovalPlan.UnsafeRootReason(@"D:\Granite", protectedFolders) is null, "ordinary install folders are fine");
+    var wwwroot = RemovalPlan.Build(@"C:\inetpub\wwwroot", rmSites, rmApps, rmVdirs, rmServices, true, protectedFolders, Expand);
+    Check(!wwwroot.CanRun && wwwroot.Sites.Count == 0 && wwwroot.Folders.Count == 0, "a protected folder gives an empty plan that can't run");
+
+    Check(RemovalPlan.IsUnder(@"C:\A\B", @"c:\a") && RemovalPlan.IsUnder(@"C:\A", @"C:\A\") && !RemovalPlan.IsUnder(@"C:\AB", @"C:\A") && !RemovalPlan.IsUnder(@"C:\", @"C:\A"), "IsUnder: whole folder names only");
+    Check(!RemovalPlan.StartsFrom(@"C:\Program Files\GraniteWMSVersion7\x.exe", root) && RemovalPlan.StartsFrom("\"" + root + @"\x.exe"" -a", root), "StartsFrom: a longer folder name with the same start doesn't match");
+    Check(RemovalPlan.SiteOf("Granite WebDesktop/") == "Granite WebDesktop" && RemovalPlan.SiteOf("A/b/c") == "A", "site name from appcmd's app name");
+
+    var profileLines = RemovalPlan.DescribeProfile("{\"SqlServer\":\"SRV\\\\SQL\",\"DatabaseName\":\"GraniteLive\",\"AppLogin\":\"Granite\",\"UseAppPoolAccount\":true,\"AppPoolUser\":\"ACME\\\\svc\"}");
+    Check(profileLines.Count == 2 && profileLines[0].Contains("GraniteLive") && profileLines[0].Contains(@"SRV\SQL") && profileLines[1].Contains(@"ACME\svc"), "profile: names the database and account that stay");
+    Check(RemovalPlan.DescribeProfile("{\"DatabaseName\":\"G\",\"AppLogin\":\"Granite\"}").Any(l => l.Contains("SQL login Granite")), "profile: SQL login named when no account is used");
+    Check(RemovalPlan.DescribeProfile("not json").Count == 0 && RemovalPlan.DescribeProfile(null).Count == 0, "unreadable profile: nothing said, no throw");
+}
+
 Console.WriteLine($"{passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

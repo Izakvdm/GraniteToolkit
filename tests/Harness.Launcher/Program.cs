@@ -69,6 +69,8 @@ Check(FolderAclPolicy.UntrustedWriters(new[] { new AclRule("S-1-1-0", 0x40000000
 Check(ModuleCatalog.All.Count(m => m.DeveloperOnly) == 1 && ModuleCatalog.All.Single(m => m.DeveloperOnly).Id == ModuleId.DbSwitcher, "only DB Switcher is developer-only");
 Check(ModuleCatalog.All.All(m => m.ExeName == Path.GetFileName(m.ExeName) && m.ExeName.EndsWith(".exe")), "module names are bare exe names");
 Check(ModuleCatalog.All.Select(m => m.ExeName).Distinct().Count() == ModuleCatalog.All.Count, "module exe names unique");
+Check(ModuleCatalog.All.Single(m => m.Id == ModuleId.Remove).ExeName == "GraniteRemoveTool.exe" && !ModuleCatalog.All.Single(m => m.Id == ModuleId.Remove).DeveloperOnly, "Remove install ships to client servers");
+Check(!Dashboard.ForModule(ModuleId.Remove, new ServerSnapshot { MachineName = "SRV1", OsDescription = "Windows" }).Suggested, "Remove install is never suggested");
 bool threw = false;
 try { ModuleCatalog.ExePath("/app", new ModuleInfo(ModuleId.Install, "x", "x", "../evil.exe", false)); } catch (ArgumentException) { threw = true; }
 Check(threw, "a module name with a folder part is refused");

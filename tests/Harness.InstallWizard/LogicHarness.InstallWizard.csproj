@@ -45,6 +45,7 @@
     <Compile Include="../../src/GraniteInstallWizard/Core/PortPlanner.cs" Link="Core/PortPlanner.cs" />
     <Compile Include="../../src/GraniteInstallWizard/Core/AddOnConfig.cs" Link="Core/AddOnConfig.cs" />
     <Compile Include="../../src/GraniteInstallWizard/Core/AddOnConflictCheck.cs" Link="Core/AddOnConflictCheck.cs" />
+    <Compile Include="../../src/GraniteInstallWizard/Core/CertificateTrustScript.cs" Link="Core/CertificateTrustScript.cs" />
     <!-- Linked for their pure Blockers/Warnings rules; nothing here opens a connection. -->
     <Compile Include="../../src/GraniteInstallWizard/Core/SqlServerInspector.cs" Link="Core/SqlServerInspector.cs" />
     <Compile Include="../../src/GraniteInstallWizard/Core/SqlConnectionFactory.cs" Link="Core/SqlConnectionFactory.cs" />

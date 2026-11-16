@@ -837,6 +837,16 @@ InstallProfile.FromJson("{\"SqlServer\":\"OLD\",\"Sites\":{\"ProcessApp\":{\"Ena
 Check(oldBack.InstallTelemetry && oldBack.LabelPrinting == LabelPrintingProvider.Zpl && oldBack.InstallScheduler && oldBack.Sites[GraniteComponent.ProcessApp].Port == 40080,
       "a profile from before v0.8.0: add-ons keep their defaults, its own ports are kept");
 
+// Certificate installer script for client PCs (v0.12.0).
+string trustScript = CertificateTrustScript.Build("Granite WMS.cer");
+Check(trustScript.Contains("certutil -addstore -f Root \"%~dp0Granite WMS.cer\"") && trustScript.StartsWith("@echo off\r\n"), "certificate script: adds the .cer beside it to Trusted Root");
+Check(trustScript.Contains("net session") && trustScript.Contains("Run as administrator"), "certificate script: says so when it isn't run as administrator");
+Check(trustScript.All(ch => ch < 128), "certificate script: plain ASCII, so cmd.exe reads it in any code page");
+Check(CertificateTrustScript.Build("100% Granite.cer").Contains("%~dp0100%% Granite.cer"), "certificate script: a % in the file name is kept literal");
+bool scriptRefused = false;
+try { CertificateTrustScript.Build("..\\evil\".cer"); } catch (ArgumentException) { scriptRefused = true; }
+Check(scriptRefused, "certificate script: only a bare file name is accepted");
+
 Console.WriteLine();
 Console.WriteLine($"{passes} passed, {failures} failed.");
 return failures == 0 ? 0 : 1;

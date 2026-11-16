@@ -45,21 +45,21 @@ public sealed class Step3SqlServerControl : WizardStepControl
     private readonly CheckBox _chkShow = new() { Text = "Show", AutoSize = true, Margin = new Padding(6, 4, 0, 0) };
     private readonly CheckBox _chkLeaveDb = new()
     {
-        Text = "Leave the database exactly as it is: the wizard changes nothing in SQL Server (no login, user, script, token or setting) and needs no server rights. It only checks that the apps' sign-in already works.",
+        Text = "Leave the database exactly as it is",
         AutoSize = true,
         MaximumSize = new Size(640, 0),
         Margin = new Padding(0, 0, 0, 8)
     };
     private readonly CheckBox _chkAppsWindows = new()
     {
-        Text = "The apps sign in with Windows authentication instead, as the app pool account (entered on the Websites step). No SQL login or password is used.",
+        Text = "The apps sign in with Windows authentication instead (as the app pool account)",
         AutoSize = true,
         MaximumSize = new Size(640, 0),
         Margin = new Padding(0, 4, 0, 4)
     };
     private readonly CheckBox _chkResetPassword = new()
     {
-        Text = "If this login already exists with a different password, change its password to this one (anything else using the login will need the new password)",
+        Text = "If this login already exists with a different password, change its password to this one",
         AutoSize = true,
         MaximumSize = new Size(640, 0),
         ForeColor = Color.DarkOrange,
@@ -121,14 +121,17 @@ public sealed class Step3SqlServerControl : WizardStepControl
         page.Controls.Add(MakeRow(MakeFieldLabel("Name:"), _cmbDatabase));
         page.Controls.Add(_lblDatabaseHint);
         page.Controls.Add(_chkLeaveDb);
+        page.Controls.Add(MakeHint("Only with an existing database, for sites where a DBA has prepared it. The wizard then changes nothing in SQL Server (no login, user, script, token or setting) and needs no server rights. It only checks that the apps' sign-in already works."));
 
         page.Controls.Add(MakeFieldLabel("SQL login the Granite apps use (created if it doesn't exist, made db_owner of the database):"));
         page.Controls.Add(_chkAppsWindows);
+        page.Controls.Add(MakeHint("For a SQL Server that only allows Windows authentication. The apps sign in as the account entered on the Websites step, and no SQL login or password is used or stored."));
         page.Controls.Add(MakeRow(MakeFieldLabel("Login:"), _txtAppLogin));
         page.Controls.Add(MakeRow(MakeFieldLabel("Password:"), _txtAppPassword, _btnGenerate, _chkShow));
         page.Controls.Add(MakeRow(MakeFieldLabel("Confirm:"), _txtAppPassword2));
         page.Controls.Add(MakeHint("This password goes into each app's appsettings.json. Write it down: the wizard never saves passwords to a profile."));
         page.Controls.Add(_chkResetPassword);
+        page.Controls.Add(MakeHint("Anything else that uses the login (an older Granite install, an integration) will need the new password too."));
 
         page.Controls.Add(_chkDrop);
         page.Controls.Add(_chkDbHotfix);

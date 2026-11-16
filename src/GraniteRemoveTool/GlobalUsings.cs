@@ -1,0 +1,6 @@
+global using Granite.Toolkit.Core.Discovery;
+global using Granite.Toolkit.Core.Iis;
+global using Granite.Toolkit.Core.Logging;
+global using Granite.Toolkit.Core.Processes;
+global using Granite.Toolkit.Core.Removal;
+global using Granite.Toolkit.Core.Security;

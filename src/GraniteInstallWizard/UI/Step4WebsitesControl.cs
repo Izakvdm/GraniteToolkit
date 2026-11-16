@@ -11,7 +11,8 @@ public sealed class Step4WebsitesControl : WizardStepControl
     private readonly CheckBox _chkFirewall = new() { Text = "Open these ports in Windows Firewall (inbound TCP)", AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
     private readonly CheckBox _chkReplace = new()
     {
-        Text = "Replace existing IIS sites with these names, and the add-on services (for reinstalling: the old site, app pool, SSL binding and firewall rule, or service, are removed; its folder is kept as .bak)",
+        // Kept short: a CheckBox never wraps, and the longer text this had was cut off at the page edge. The detail is in the hint under it.
+        Text = "Replace existing IIS sites with these names, and the add-on services (for reinstalling)",
         AutoSize = true,
         MaximumSize = new Size(660, 0),
         ForeColor = Color.DarkOrange,
@@ -93,6 +94,7 @@ public sealed class Step4WebsitesControl : WizardStepControl
             "where possible (40080-40099 becomes 40180-40199)."));
         page.Controls.Add(_chkFirewall);
         page.Controls.Add(_chkReplace);
+        page.Controls.Add(MakeHint("The old site, its app pool, SSL binding and firewall rule, or the old service, are removed and recreated. The old folder is kept, renamed to .bak."));
         page.Controls.Add(_chkPoolAccount);
         page.Controls.Add(MakeRow(MakeFieldLabel("Account:"), _txtPoolUser, MakeFieldLabel("  Password:"), _txtPoolPassword, _btnTestAccount));
         page.Controls.Add(_lblPoolAccount);

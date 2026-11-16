@@ -1,6 +1,6 @@
 namespace GraniteToolkit.Logic;
 
-public enum ModuleId { Install, Address, Custodian, Bi, NiFi, DbSwitcher }
+public enum ModuleId { Install, Address, Custodian, Bi, NiFi, DbSwitcher, Remove }
 
 /// <summary>One toolkit module: an exe that ships next to the launcher.</summary>
 /// <param name="ExeName">File name only. The launcher only ever starts it from its own folder.</param>
@@ -26,6 +26,9 @@ public static class ModuleCatalog
         new ModuleInfo(ModuleId.NiFi, "Deploy NiFi integration",
             "Apache NiFi as a Windows service with the Granite CSV import: a client system drops a CSV in a folder and it lands in Granite, validated and audited.",
             "GraniteNiFiDeploy.exe", DeveloperOnly: false),
+        new ModuleInfo(ModuleId.Remove, "Remove an install",
+            "Takes one GraniteWMS install off this server: its IIS sites, app pools, HTTPS port bindings, firewall rules and services, with its folder kept as a backup or deleted. Shows everything first; the database is never touched.",
+            "GraniteRemoveTool.exe", DeveloperOnly: false),
         new ModuleInfo(ModuleId.DbSwitcher, "Switch database",
             "Developer tool: points a local install at another client's database for testing. Not for client servers.",
             "GraniteDbSwitcher.exe", DeveloperOnly: true)

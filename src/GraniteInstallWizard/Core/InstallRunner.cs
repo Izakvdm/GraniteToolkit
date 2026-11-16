@@ -353,10 +353,21 @@ public sealed class InstallRunner
 
         state.CertFile = CertificateService.ExportPublic(created, Path.Combine(c.InstallRoot, "Certificates"), c.CertFriendlyName);
         Log(LogLevel.Info, $"Public certificate saved to {state.CertFile}. Install it on scanners and client PCs so they trust the sites.");
+        try
+        {
+            // ASCII: cmd.exe reads batch files in the console's code page, and a UTF-8 BOM breaks the first line.
+            string script = Path.Combine(Path.GetDirectoryName(state.CertFile)!, CertificateTrustScript.FileName);
+            File.WriteAllText(script, CertificateTrustScript.Build(Path.GetFileName(state.CertFile)), Encoding.ASCII);
+            Log(LogLevel.Info, $"For client PCs: copy that folder to the PC and run \"{CertificateTrustScript.FileName}\" as administrator.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Log(LogLevel.Warning, $"Could not write the certificate installer script: {ex.Message} The .cer file can still be installed by hand.");
+        }
         if (c.TrustCertificate)
         {
             CertificateService.TrustOnThisMachine(created);
-            Log(LogLevel.Success, "Certificate added to this server's Trusted Root store.");
+            Log(LogLevel.Success, "Certificate added to this server's Trusted Root store. A browser that is already open on this server only sees it after it is closed and reopened.");
         }
         return Task.CompletedTask;
     }
@@ -487,6 +498,14 @@ public sealed class InstallRunner
                 sb.AppendLine($"!! It isn't running yet: check BarTender {c.EffectiveBarTenderVersion} is installed and licensed, then start it.");
         }
         sb.AppendLine();
+        if (c.CertMode == CertificateMode.CreateSelfSigned)
+        {
+            sb.AppendLine("Certificate: this server now trusts the new certificate, but a browser that was already open doesn't");
+            sb.AppendLine("know it yet. Close and reopen the browser before opening Web Desktop here, or it reports \"API unreachable\".");
+            sb.AppendLine($"Client PCs: copy the Certificates folder to each PC and run \"{CertificateTrustScript.FileName}\" as administrator,");
+            sb.AppendLine("or have IT push the .cer file out with Group Policy. Scanners: install the .cer file in the scanner's settings.");
+            sb.AppendLine();
+        }
         sb.AppendLine("Next: sign in to Web Desktop, and install the certificate file on scanners and client PCs.");
         state.Summary = sb.ToString();
 

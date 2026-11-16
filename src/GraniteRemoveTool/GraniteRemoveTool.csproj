@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>GraniteRemoveTool</RootNamespace>
+    <AssemblyName>GraniteRemoveTool</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+
+    <!-- Product metadata -->
+    <Product>GraniteWMS Remove Install</Product>
+    <Company>Cradle Technology Services</Company>
+    <Version>0.1.0</Version>
+    <Description>Removes one GraniteWMS install from a server: its IIS sites, app pools, HTTPS port bindings, firewall rules and Windows services, and renames or deletes its folder. The database is never touched.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Granite.Toolkit.Core\Granite.Toolkit.Core.csproj" />
+  </ItemGroup>
+
+</Project>

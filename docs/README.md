@@ -8,6 +8,7 @@ Manuals, release notes and the design notes each module built up before it moved
 | `BiDeploy` | Operator manual v1.6.0 (Word, PDF); release notes v1.5.4 to v1.6.0; design notes and history; `Check_Sync_Log_Health.sql` |
 | `DbSwitcher` | Design notes and history up to v0.1.0 (how installs and database versions are detected) |
 | `AddressTool` | What Change server address changes, how it picks and checks an address, and how it backs out |
+| `RemoveInstall` | Design notes for Remove an install: what counts as part of an install, what is never touched, and why |
 | `NiFiDeploy` | Design notes for the CSV import framework; the four sample CSVs for testing each feed; the feed template, the SQL login script and the clean-up script for the old design (not deployed by the wizard) |
 
 The NiFi feed SQL and the flow that the wizard deploys are in `src/GraniteNiFiDeploy/Resources`. That copy is the one to change.

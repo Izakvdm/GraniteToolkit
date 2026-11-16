@@ -168,6 +168,10 @@ public static class Dashboard
                 : new(id, hasGranite ? "Not installed yet. Needs the four downloads (NiFi, JDK, NSSM, JDBC driver)." : "Needs a GraniteWMS database to import into.", false),
             ModuleId.Address => AddressTile(s),
             ModuleId.Custodian => CustodianTile(s),
+            // Never suggested: removing an install is only ever the operator's own idea.
+            ModuleId.Remove => new(id, hasGranite
+                ? $"{Plural(s.Installs.Count, "install")} on this server. Removes one cleanly, after showing what belongs to it."
+                : "No GraniteWMS install to remove.", false),
             ModuleId.DbSwitcher => new(id, hasGranite ? $"{Plural(s.Installs.Count, "install")} it can switch." : "Needs a local GraniteWMS install.", false),
             _ => new(id, "", false)
         };

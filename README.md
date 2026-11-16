@@ -19,9 +19,10 @@ Security design and the release checklist are in [SECURITY.md](SECURITY.md).
 | `src/GraniteToolkit` | The dashboard and launcher, `GraniteToolkit.exe` |
 | `src/Granite.Toolkit.Core` | Shared code: processes, logging, IIS commands, SQL instance discovery, Granite install discovery, prerequisite checks, signature and folder security |
 | `src/Granite.Toolkit.UI` | Shared Windows Forms wizard base class |
-| `src/GraniteInstallWizard` | Core stack installer, v0.11.0 |
+| `src/GraniteInstallWizard` | Core stack installer, v0.12.0 |
 | `src/GraniteAddressTool` | Change server address, v0.2.0 |
 | `src/GraniteCustodianTool` | Custodian token: applies a Custodian.md and recycles Custodian, v0.1.0 |
+| `src/GraniteRemoveTool` | Remove an install: sites, app pools, bindings, firewall rules, services and files, v0.1.0 |
 | `src/GraniteBiDeployWizard` | BI deployment wizard, v1.6.1 |
 | `src/GraniteNiFiDeploy` | NiFi Deploy: Apache NiFi and the Granite CSV import, v0.1.0 |
 | `src/GraniteDbSwitcher` | Developer tool, v0.1.1 |
@@ -108,6 +109,16 @@ Package versions are all in `Directory.Packages.props`. Module versions stay in 
 
 ## Changes in this version
 
+**0.5.0** (2026-11-16, not yet built or run: written the same day as 0.4.2, without a compiler)
+- **New module: Remove an install** (`GraniteRemoveTool.exe`, v0.1.0). An install has too many parts to take off a server by hand without leaving something running. Pick the install; the tool lists exactly what belongs to it and what stays, offers a dry run, and removes it after the word REMOVE is typed. It removes the IIS sites whose folders are in the install folder (the Scheduler and ZPL label printing included), their app pools, the HTTPS port bindings, the wizard's firewall rules for those ports, and the Windows services that run from the folder (BarTender label printing, Elasticsearch, the two Jaeger services). The folder is renamed to `.bak-<date>-<time>` by default, or deleted if chosen.
+- What it never touches: the Granite database and its SQL login, the HTTPS certificate, the app pool account. An app pool or port that a site outside the install also uses stays. Windows' own folders (Program Files itself, inetpub, the Windows folder, a whole drive) are refused as install folders, and so is an install whose folder another site reaches into.
+- Installs that the Install Wizard didn't make (no `InstallProfile.json`) are listed and marked as such. For those only the sites' own folders are renamed or deleted, never the parent folder, since the tool can't know what else is in it.
+- It can be run again after a failure: the plan is rebuilt from what is on the server each time. Log: `C:\ProgramData\Granite Toolkit\Logs\remove-<date>.log`.
+- **Install Wizard 0.12.0: trusting the certificate.** The summary now says to close and reopen the browser on the server before opening Web Desktop (an open browser doesn't know a certificate added to Trusted Root a moment ago, and Web Desktop then reports "API unreachable"), and how client PCs and scanners get the certificate. A one-click `Install certificate on this PC.cmd` is written next to the exported `.cer` for client PCs.
+- **Install Wizard 0.12.0: tick-box texts no longer cut off.** A Windows Forms tick box doesn't wrap, so "Replace existing IIS sites...", "Leave the database exactly as it is..." and two others ran off the page edge. They are now short, with the detail in a line underneath.
+- Shared core 0.4.0: `RemovalPlan` (pure, checked in the Core harness).
+- Not done: a Browse button for the app pool account, the BarTender service account, and precise rights checks for an existing database without "Leave the database as it is".
+
 **0.4.2** (2026-11-16, for Craig: a client whose SQL Server only allows Windows authentication)
 - **Install Wizard 0.11.0: the apps can sign in to SQL Server with Windows authentication.** Step 3 has a new option, off by default: the apps sign in as the app pool account from the Websites step instead of a SQL login. Every app's connection string is then written with `Integrated Security=True` and no user or password, so no SQL password is stored in any `appsettings.json`. The wizard creates the account's Windows login in SQL Server (`CREATE LOGIN ... FROM WINDOWS`) if it isn't there, and makes it db_owner of the Granite database. A SQL Server in Windows Authentication mode no longer blocks the install when this option is on.
 - The option needs "Run the app pools as a specific Windows account" on the Websites step; the Websites step and pre-flight both say so. A local account is refused when SQL Server is on another machine (it couldn't recognise the account). BarTender label printing is refused with this option, because its service runs as Local System; ZPL label printing works.
@@ -185,6 +196,7 @@ Package versions are all in `Directory.Packages.props`. Module versions stay in 
 
 7. **0.4.0, Custodian token:** on a server with Granite, open the tool from the dashboard, check it shows the token version and "Connected", then use "Recycle Custodian only" and confirm Web Desktop's Ctrl+Shift+X still opens the repository. Apply a current Custodian.md once with Custodian's login and once with "Connect with my Windows account" ticked. Check `C:\ProgramData\Granite Toolkit\Logs\custodian-*.log` holds no token, key or password.
 8. **0.4.0, Hosting Bundle download:** with a release whose `GraniteScaffold\Prerequisites\.NET` is removed, on a server without the Hosting Bundle, check Step 2 shows the installer as missing, won't go on, and that "Download from Microsoft" fetches and verifies it (and that it then installs in Step 7). Then try it with no internet to see the "copy it in by hand" message. Check the signature check passes for the release's own `rewrite_amd64_en-US.msi` and Hosting Bundle (Windows' WinVerifyTrust on an MSI and a WiX bundle).
+9. **0.5.0, Remove an install:** on a test server with a second install made by the wizard (e.g. "Install alongside", with Telemetry), open the tool, check the list shows every site, pool and service of that install and none of the other install's, run the dry run, then remove it with the folder renamed. Confirm in IIS Manager and services.msc that only that install is gone, the other install still works, the firewall rules for its ports are gone, and the folder is now `.bak-...`. Then check a hand-built install is marked "not installed by the Install Wizard".
 
 ## Next
 
