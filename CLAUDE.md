@@ -50,4 +50,4 @@ Harnesses exit non-zero on failure and print pass/fail counts.
 - Commit style: short imperative subject with area prefix (e.g. `Docs: ...`, `Versions: ...`, `NiFi Deploy: ...`).
 
 ## Current versions (as of 2026-11)
-Toolkit 0.5.1; Install Wizard 0.13.0; Remove Install 0.2.0; BI Deploy 1.6.1; NiFi Deploy 0.1.2; Address Tool 0.2.0 (check csproj); Custodian Tool 0.1.0; DB Switcher 0.2.0 (unreleased, not yet built); shared core 0.4.1.
+Toolkit 0.5.2 (unreleased, not yet built); Install Wizard 0.13.0; Remove Install 0.2.0; BI Deploy 1.6.1; NiFi Deploy 0.1.2; Address Tool 0.2.0 (check csproj); Custodian Tool 0.1.0; DB Switcher 0.2.0 (unreleased, not yet built); shared core 0.4.1.
