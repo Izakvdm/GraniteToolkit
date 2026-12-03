@@ -198,23 +198,11 @@ public sealed class SwitchRunner
         return allUp;
     }
 
-    public static bool SameServer(string? a, string? b) =>
-        AppConnectionReader.NormaliseServer(a) == AppConnectionReader.NormaliseServer(b);
+    public static bool SameServer(string? a, string? b) => AppConnectionReader.SameServer(a, b);
 
     /// <summary>The app's current connection string pointed at the target database and server.</summary>
     public static string ConnectionStringFor(AppConnectionState s, string targetServer, string targetDb) =>
-        ConnectionStringFor(s.ConnectionString!, targetServer, targetDb);
-
-    /// <summary>
-    /// The connection string with the database changed. The server is only
-    /// rewritten when the target really is another server, so ".\X" isn't
-    /// replaced by "MACHINE\X" for no reason.
-    /// </summary>
-    public static string ConnectionStringFor(string connectionString, string targetServer, string targetDb)
-    {
-        string? current = ConnectionStringEditor.Parse(connectionString).Server;
-        return ConnectionStringEditor.WithTarget(connectionString, SameServer(current, targetServer) ? null : targetServer.Trim(), targetDb);
-    }
+        AppConnectionReader.ConnectionStringFor(s.ConnectionString!, targetServer, targetDb);
 
     /// <summary>Requests the site root until it answers with anything but a 5xx, for up to a minute.</summary>
     private async Task<bool> WarmUpAsync(GraniteApp app, CancellationToken token)

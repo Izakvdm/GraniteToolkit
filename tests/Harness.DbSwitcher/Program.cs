@@ -302,26 +302,26 @@ internal static class Program
         string win = @"Data Source=SRV01\SQL2025;Initial Catalog=GraniteDatabase;Integrated Security=True;TrustServerCertificate=True";
         string noServer = "Initial Catalog=Old;User ID=u;Password=p";
 
-        string moved = SwitchRunner.ConnectionStringFor(api, @"SRV01\SQLEXPRESS", "ClientA");
+        string moved = AppConnectionReader.ConnectionStringFor(api, @"SRV01\SQLEXPRESS", "ClientA");
         Check(moved == api.Replace(@"Data Source=SRV01\SQL2025", @"Data Source=SRV01\SQLEXPRESS").Replace("Initial Catalog=GraniteDatabase", "Initial Catalog=ClientA"),
             "other instance: only the server and catalog text change");
         Check(moved.Contains("User ID=Granite;Password=Example-Pa55") && moved.Contains("TrustServerCertificate=True") && !moved.Contains("Trust Server Certificate"),
             "other instance: login, password and classic keywords kept");
 
-        Check(SwitchRunner.ConnectionStringFor(cust, "OTHERBOX", "ClientA") == "Server=OTHERBOX;Database=ClientA;User Id=Granite;Password=x;TrustServerCertificate=True;",
+        Check(AppConnectionReader.ConnectionStringFor(cust, "OTHERBOX", "ClientA") == "Server=OTHERBOX;Database=ClientA;User Id=Granite;Password=x;TrustServerCertificate=True;",
             "Server=/Database= synonyms reused when the server changes");
-        Check(SwitchRunner.ConnectionStringFor(win, @"SRV01\SQLEXPRESS", "ClientA") == @"Data Source=SRV01\SQLEXPRESS;Initial Catalog=ClientA;Integrated Security=True;TrustServerCertificate=True",
+        Check(AppConnectionReader.ConnectionStringFor(win, @"SRV01\SQLEXPRESS", "ClientA") == @"Data Source=SRV01\SQLEXPRESS;Initial Catalog=ClientA;Integrated Security=True;TrustServerCertificate=True",
             "Windows authentication string: server and catalog change, nothing else");
 
-        Check(SwitchRunner.ConnectionStringFor(api, @"srv01\sql2025", "ClientA") == api.Replace("Initial Catalog=GraniteDatabase", "Initial Catalog=ClientA"),
+        Check(AppConnectionReader.ConnectionStringFor(api, @"srv01\sql2025", "ClientA") == api.Replace("Initial Catalog=GraniteDatabase", "Initial Catalog=ClientA"),
             "same server in another case: server text left as written");
         string dot = @"Data Source=.\SQL2022;Initial Catalog=Old;User ID=u;Password=p";
-        Check(SwitchRunner.ConnectionStringFor(dot, @"localhost\sql2022", "New") == dot.Replace("Initial Catalog=Old", "Initial Catalog=New"),
+        Check(AppConnectionReader.ConnectionStringFor(dot, @"localhost\sql2022", "New") == dot.Replace("Initial Catalog=Old", "Initial Catalog=New"),
             ". and localhost are the same server: server text left as written");
-        Check(SwitchRunner.ConnectionStringFor(api, @"SRV01\SQL2025", "GraniteDatabase") == api, "same server, same database: string untouched");
-        Check(SwitchRunner.ConnectionStringFor(api, @"  SRV01\SQLEXPRESS ", "GraniteDatabase").Contains(@"Data Source=SRV01\SQLEXPRESS;"), "target server trimmed");
+        Check(AppConnectionReader.ConnectionStringFor(api, @"SRV01\SQL2025", "GraniteDatabase") == api, "same server, same database: string untouched");
+        Check(AppConnectionReader.ConnectionStringFor(api, @"  SRV01\SQLEXPRESS ", "GraniteDatabase").Contains(@"Data Source=SRV01\SQLEXPRESS;"), "target server trimmed");
 
-        var added = Ado(SwitchRunner.ConnectionStringFor(noServer, "OTHERBOX", "New"));
+        var added = Ado(AppConnectionReader.ConnectionStringFor(noServer, "OTHERBOX", "New"));
         Check(added["data source"] == "OTHERBOX" && added["initial catalog"] == "New" && added["user id"] == "u" && added["password"] == "p",
             "missing server key appended");
 
@@ -329,8 +329,8 @@ internal static class Program
         Check(odd["data source"] == "tcp:10.0.0.5,1433" && odd["initial catalog"] == "Client;Semi", "tcp:host,port server and a quoted database name round-trip");
         Check(ConnectionStringEditor.WithTarget(api, null, "ClientA") == ConnectionStringEditor.WithDatabase(api, "ClientA"), "no server given = WithDatabase");
 
-        Check(SwitchRunner.SameServer(@".\SQL2022", @"LOCALHOST\sql2022") && !SwitchRunner.SameServer(@"SRV01\SQL2025", @"SRV01\SQLEXPRESS"), "SameServer");
-        Check(!SwitchRunner.SameServer(null, "SRV01") && SwitchRunner.SameServer(null, ""), "SameServer with no server");
+        Check(AppConnectionReader.SameServer(@".\SQL2022", @"LOCALHOST\sql2022") && !AppConnectionReader.SameServer(@"SRV01\SQL2025", @"SRV01\SQLEXPRESS"), "SameServer");
+        Check(!AppConnectionReader.SameServer(null, "SRV01") && AppConnectionReader.SameServer(null, ""), "SameServer with no server");
     }
 
     // ------------------------------------------------------------------

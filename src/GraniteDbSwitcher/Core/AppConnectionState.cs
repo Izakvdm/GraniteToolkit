@@ -60,4 +60,19 @@ public static class AppConnectionReader
             s = "(local)";
         return (s + instance).ToUpperInvariant();
     }
+
+    public static bool SameServer(string? a, string? b) => NormaliseServer(a) == NormaliseServer(b);
+
+    /// <summary>
+    /// The connection string pointed at the target database. The server is
+    /// only rewritten when the target really is another server, so ".\X"
+    /// isn't replaced by "MACHINE\X" for no reason. Here rather than in
+    /// SwitchRunner so the logic harness, which can't compile SwitchRunner,
+    /// checks the real code.
+    /// </summary>
+    public static string ConnectionStringFor(string connectionString, string targetServer, string targetDb)
+    {
+        string? current = ConnectionStringEditor.Parse(connectionString).Server;
+        return ConnectionStringEditor.WithTarget(connectionString, SameServer(current, targetServer) ? null : targetServer.Trim(), targetDb);
+    }
 }
