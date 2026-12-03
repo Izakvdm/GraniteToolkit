@@ -1,14 +1,14 @@
 # GraniteWMS DB Switcher
 
-Points an installed GraniteWMS stack at a different database on the same SQL Server, so client databases can be tested locally without an IIS install per client.
+Points an installed GraniteWMS stack at a different database, on the same SQL Server or (from 0.2.0) another one, so client databases can be tested locally without an IIS install per client.
 
 One screen: pick the install, pick a database, **Switch** (or double-click the database). A switch takes a few seconds.
 
 ## What a switch does
 
 1. **Fixes the apps' login access** (optional, on by default). A restored client backup usually has an orphaned user for the apps' SQL login. In order of preference: nothing to do if the login is sysadmin or already mapped; re-link an orphaned SQL user with the login's name (`ALTER USER ... WITH LOGIN`); otherwise create a user for the login (named `<login>_DbSwitcher` if the login's name is taken by another user, e.g. the create script's `GRANITE` user). The user is then made `db_owner`, same as the Granite create script does.
-2. **Checks the apps' own login can read the database** (`SELECT COUNT(*) FROM dbo.SystemSettings`) before any file is touched.
-3. **Rewrites the connection strings** in the three apps that have one. Only the database name changes; every other part of the string and the file (comments, key order, line endings, BOM, pool settings, the classic `TrustServerCertificate` keyword) is left byte-for-byte as it was. The first time a file is changed, the original is saved next to it as `appsettings.json.before-dbswitcher`. If any write fails, the files already changed are put back.
+2. **Checks the apps' own login can read the database** (`SELECT COUNT(*) FROM dbo.SystemSettings`) before any file is touched. From 0.2.0 this runs on the target server (the one the database list was loaded from), after checking the database exists there. Apps on Windows authentication connect as their app pool identity, which the switcher can't sign in as: for those it only checks the database is readable and warns that the identity's access is not verified.
+3. **Rewrites the connection strings** in the three apps that have one. Only the database name changes, plus the server when the target database is on another SQL Server (0.2.0; asked first, and the server text is left as written when it is the same server); every other part of the string and the file (comments, key order, line endings, BOM, pool settings, the classic `TrustServerCertificate` keyword) is left byte-for-byte as it was. The first time a file is changed, the original is saved next to it as `appsettings.json.before-dbswitcher`. If any write fails, the files already changed are put back.
 4. **Recycles the app pools** (or starts a stopped one).
 5. **Waits for the apps to answer** (anything but a 5xx within a minute) and reports each one.
 

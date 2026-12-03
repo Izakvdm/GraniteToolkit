@@ -18,6 +18,8 @@ public sealed class MainForm : Form
     private readonly SwitcherSettings _settings = SettingsStore.Load();
     private IReadOnlyList<GraniteInstall> _installs = Array.Empty<GraniteInstall>();
     private IReadOnlyList<DatabaseInfo> _databases = Array.Empty<DatabaseInfo>();
+    /// <summary>The sign-in the listed databases were read with. Its server is where a switch goes, whatever the box says by then.</summary>
+    private SqlAdminIdentity? _listedFrom;
     private List<AppConnectionState> _currentStates = new();
     private bool _busy;
 
@@ -246,8 +248,24 @@ public sealed class MainForm : Form
     private DatabaseInfo? SelectedDatabase =>
         _grid.SelectedRows.Count == 1 ? _grid.SelectedRows[0].Tag as DatabaseInfo : null;
 
-    private string? CurrentDatabase =>
-        _currentStates.Select(s => s.Database).FirstOrDefault(d => !string.IsNullOrEmpty(d));
+    private AppConnectionState? CurrentState =>
+        _currentStates.FirstOrDefault(s => !string.IsNullOrEmpty(s.Database));
+
+    /// <summary>The install's database: the same name on the same SQL Server, not just the same name.</summary>
+    private bool IsCurrent(DatabaseInfo db)
+    {
+        var current = CurrentState;
+        return current is not null && _listedFrom is not null
+               && string.Equals(db.Name, current.Database, StringComparison.OrdinalIgnoreCase)
+               && SwitchRunner.SameServer(current.Server, _listedFrom.Server);
+    }
+
+    /// <summary>True when every app already points at this database on the listed server.</summary>
+    private bool AllAppsOn(DatabaseInfo db) =>
+        _listedFrom is not null && _currentStates.Count > 0
+        && _currentStates.All(s => s.Problem is null
+                                   && string.Equals(s.Database, db.Name, StringComparison.OrdinalIgnoreCase)
+                                   && SwitchRunner.SameServer(s.Server, _listedFrom.Server));
 
     private void UpdateButtons()
     {
@@ -256,7 +274,7 @@ public sealed class MainForm : Form
         foreach (Control c in new Control[] { _cboInstall, _btnRefresh, _btnLoad, _txtServer, _cboAuth, _txtUser, _txtPassword, _grid, _chkFixLogin })
             c.Enabled = !_busy;
         _btnSwitch.Enabled = !_busy && install is not null && db is not null && db.IsGranite
-                             && !string.Equals(db.Name, CurrentDatabase, StringComparison.OrdinalIgnoreCase);
+                             && _listedFrom is not null && !AllAppsOn(db);
         _btnOpenWeb.Enabled = install?.Get(GraniteAppKind.WebDesktop)?.LocalUrl is not null;
         _btnOpenProcess.Enabled = install?.Get(GraniteAppKind.ProcessApp)?.LocalUrl is not null;
         UseWaitCursor = _busy;
@@ -336,7 +354,7 @@ public sealed class MainForm : Form
         if (server is not null) _txtServer.Text = server;
 
         bool sameServer = AppConnectionReader.NormaliseServer(previousServer) == AppConnectionReader.NormaliseServer(_txtServer.Text);
-        if (!sameServer) { _databases = Array.Empty<DatabaseInfo>(); }
+        if (!sameServer) { _databases = Array.Empty<DatabaseInfo>(); _listedFrom = null; }
         FillGrid();
         UpdateButtons();
     }
@@ -364,7 +382,7 @@ public sealed class MainForm : Form
             Log(LogLevel.Warning, $"The apps in {install.RootFolder} point at different databases ({string.Join(", ", dbs)}). Switching puts them all on one.");
         var servers = _currentStates.Where(s => s.Problem is null).Select(s => AppConnectionReader.NormaliseServer(s.Server)).Distinct().ToList();
         if (servers.Count > 1)
-            Log(LogLevel.Warning, $"The apps in {install.RootFolder} point at different SQL Servers; the switcher only changes the database name, not the server.");
+            Log(LogLevel.Warning, $"The apps in {install.RootFolder} point at different SQL Servers. Switching puts them all on the server the database list came from.");
     }
 
     // ------------------------------------------------------------ databases
@@ -387,14 +405,22 @@ public sealed class MainForm : Form
         UpdateButtons();
         try
         {
-            _databases = await DatabaseCatalog.ListAsync(AdminIdentity(), CancellationToken.None);
+            var identity = AdminIdentity();
+            _databases = await DatabaseCatalog.ListAsync(identity, CancellationToken.None);
+            _listedFrom = identity;
             int granite = _databases.Count(d => d.IsGranite);
-            Log(LogLevel.Info, $"{_txtServer.Text.Trim()}: {granite} Granite database{(granite == 1 ? "" : "s")} ({_databases.Count} in all).");
+            Log(LogLevel.Info, $"{identity.Server}: {granite} Granite database{(granite == 1 ? "" : "s")} ({_databases.Count} in all).");
+            var current = CurrentState;
+            if (current is not null && !SwitchRunner.SameServer(current.Server, identity.Server))
+                Log(LogLevel.Warning, $"{identity.Server} isn't the SQL Server this install uses ({current.Server}). Switching to a database here moves the apps to {identity.Server} as well.");
             _settings.SqlAuth = _cboAuth.SelectedIndex == 1 ? SqlAuthMode.SqlLogin : SqlAuthMode.Windows;
             _settings.SqlUser = _txtUser.Text.Trim();
         }
         catch (Exception ex)
         {
+            // Don't leave another server's list under a box that names this one.
+            _databases = Array.Empty<DatabaseInfo>();
+            _listedFrom = null;
             Log(LogLevel.Error, $"Couldn't list databases on {_txtServer.Text.Trim()}: {ex.Message}");
         }
         finally
@@ -409,7 +435,6 @@ public sealed class MainForm : Form
     {
         string? keepSelected = SelectedDatabase?.Name;
         var install = SelectedInstall;
-        string? current = CurrentDatabase;
         string filter = _txtFilter.Text.Trim();
 
         _grid.Rows.Clear();
@@ -418,7 +443,7 @@ public sealed class MainForm : Form
             if (!_chkShowAll.Checked && !db.IsGranite && db.Problem is null) continue;
             if (filter.Length > 0 && !db.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)) continue;
 
-            bool isCurrent = string.Equals(db.Name, current, StringComparison.OrdinalIgnoreCase);
+            bool isCurrent = IsCurrent(db);
             var compat = install is null ? Compatibility.Unknown : GraniteVersionRules.Check(install, db.Version);
             string suits = !db.IsGranite ? "" : compat switch
             {
@@ -462,14 +487,29 @@ public sealed class MainForm : Form
     {
         var install = SelectedInstall;
         var db = SelectedDatabase;
-        if (_busy || install is null || db is null) return;
+        var target = _listedFrom;
+        if (_busy || install is null || db is null || target is null) return;
         if (!db.IsGranite)
         {
             MessageBox.Show(this, $"{db.Name} isn't a Granite database (it has no SystemSettings table).", "Not a Granite database",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        if (string.Equals(db.Name, CurrentDatabase, StringComparison.OrdinalIgnoreCase)) return;
+        if (AllAppsOn(db)) return;
+
+        var otherServers = _currentStates.Where(s => s.Problem is null && !SwitchRunner.SameServer(s.Server, target.Server))
+                                         .Select(s => s.Server ?? "(no server)").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (otherServers.Count > 0)
+        {
+            var answer = MessageBox.Show(this,
+                $"{db.Name} is on {target.Server}, but the apps in {install.RootFolder} use {string.Join(", ", otherServers)}.\n\n" +
+                $"Switching rewrites the server as well as the database in the apps' connection strings. " +
+                $"Their login and password stay as they are, so an app on a SQL login needs that same login and password on {target.Server}, " +
+                "and an app on Windows authentication needs its app pool identity to have access there.\n\n" +
+                $"Move the install to {target.Server}?",
+                "Different SQL Server", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (answer != DialogResult.Yes) return;
+        }
 
         var compat = GraniteVersionRules.Check(install, db.Version);
         if (compat == Compatibility.Mismatch)
@@ -494,7 +534,7 @@ public sealed class MainForm : Form
         try
         {
             var runner = new SwitchRunner(Log);
-            await runner.RunAsync(install, AdminIdentity(), db.Name,
+            await runner.RunAsync(install, target, db.Name,
                 new SwitchOptions { FixLoginAccess = _chkFixLogin.Checked }, CancellationToken.None);
         }
         catch (Exception ex)

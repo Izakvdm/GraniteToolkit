@@ -25,7 +25,7 @@ Security design and the release checklist are in [SECURITY.md](SECURITY.md).
 | `src/GraniteRemoveTool` | Remove an install: sites, app pools, bindings, firewall rules, services and files, optionally the database, v0.2.0 |
 | `src/GraniteBiDeployWizard` | BI deployment wizard, v1.6.1 |
 | `src/GraniteNiFiDeploy` | NiFi Deploy: Apache NiFi and the Granite CSV import, v0.1.0 |
-| `src/GraniteDbSwitcher` | Developer tool, v0.1.1 |
+| `src/GraniteDbSwitcher` | Developer tool, v0.2.0 |
 | `tests/Harness.*` | Logic harnesses that run with only the .NET SDK |
 | `installer/` | The WiX MSI (Package.wxs; the file list is generated at build time) |
 | `build/` | `Publish.ps1` (the release build) and `Signing.psm1` |
@@ -108,6 +108,14 @@ Package versions are all in `Directory.Packages.props`. Module versions stay in 
 | NiFi Deploy, live | `dotnet run --project tests\Harness.NiFiDeploy -c Release -- live <NiFi home> <user> <password> [port]` | a running NiFi 2.x **without** the Granite flow (it refuses to touch an existing Granite CSV Import context). Uploads the flow under a test name, sets parameters, runs NiFi's SQL check, starts, then stops and deletes it |
 
 ## Changes in this version
+
+**Unreleased** (2026-12-03, written without a compiler: not yet built or run)
+- **DB Switcher 0.2.0: switch to a database on another SQL Server.** Found on Ultra: the install was on `ULTRA\SQL2025`, the list was loaded from `ULTRA\SQLEXPRESS`, and the switch was refused with "Cannot open database ... Login failed", because only the database name was changed and the check went looking for it on the old server. A switch now goes to the server the database list was loaded from, and rewrites the server in the connection strings as well when that is a different one. Login, password and every other part of the string stay as written; the server text is left alone when it is the same server spelled differently (`.` and `localhost`).
+- Moving to another server asks first, and says what it needs: an app on a SQL login needs that login with the same password there, an app on Windows authentication needs its app pool identity to have access there.
+- Before any file is touched, on the target server: the database must exist ("There is no database called X on Y" instead of a login error), login access is fixed there, and each SQL login is tried exactly as the app will use it.
+- Apps on Windows authentication are no longer "checked" under the account of the person running the switcher, which said nothing about the app pool identity. The database is checked to be readable and the log says the identity's access is yours to confirm.
+- The current-database dot needs the same name on the same server, so a database of the same name on another instance is no longer marked. A failed load clears the list rather than leaving another server's databases under the box.
+- Harness: `ServerSwitch` checks added (not yet run).
 
 **0.5.1** (2026-11-16)
 - **Remove an install 0.2.0: "Also drop its database and SQL login".** Asked for after the first real removal on Ultra (toolkit 0.5.0: clean, nothing of the removed install left in IIS, services, firewall rules or http.sys, the other install untouched) left the test database behind. A tick box, off by default and cleared whenever another install is picked.

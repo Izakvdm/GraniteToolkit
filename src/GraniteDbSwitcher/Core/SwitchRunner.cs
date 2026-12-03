@@ -12,9 +12,11 @@ public sealed class SwitchOptions
 }
 
 /// <summary>
-/// Points every database-connected app in one install at another database:
-/// fix login access, rewrite the connection strings, check the apps' login
-/// can open the database, recycle the pools, and wait for the apps to answer.
+/// Points every database-connected app in one install at another database,
+/// on the SQL Server the apps already use or on another one: check the
+/// database is there, fix login access, check the apps' login can open it,
+/// rewrite the connection strings, recycle the pools, and wait for the apps
+/// to answer.
 /// </summary>
 public sealed class SwitchRunner
 {
@@ -26,9 +28,14 @@ public sealed class SwitchRunner
 
     private void Log(LogLevel level, string message) => _log(new LogEntry(level, message));
 
+    /// <param name="admin">How the switcher signs in. Its server is the target server: the one the database list came from.</param>
     public async Task<bool> RunAsync(GraniteInstall install, SqlAdminIdentity admin, string targetDb, SwitchOptions options, CancellationToken token)
     {
-        Log(LogLevel.Stage, $"Switching {install.RootFolder} to {targetDb}");
+        string targetServer = admin.Server.Trim();
+        if (targetServer.Length == 0)
+            throw new InvalidOperationException("No SQL Server was given for the target database.");
+
+        Log(LogLevel.Stage, $"Switching {install.RootFolder} to {targetDb} on {targetServer}");
 
         var states = install.DatabaseApps.Select(AppConnectionReader.Read).ToList();
         foreach (var bad in states.Where(s => s.Problem is not null))
@@ -36,36 +43,93 @@ public sealed class SwitchRunner
         if (states.Count == 0)
             throw new InvalidOperationException("No Business API, Custodian or Process App was found in this install.");
 
-        // The apps normally share one login; fix access for each distinct one.
-        if (options.FixLoginAccess)
-        {
-            await using var c = await SqlAccess.OpenAsync(SqlAccess.Admin(admin), token);
-            foreach (string login in states.Where(s => !s.IntegratedSecurity && !string.IsNullOrWhiteSpace(s.User))
-                                           .Select(s => s.User!).Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                await LoginAccess.EnsureAsync(c, targetDb, login, _log, token);
-            }
-            if (states.Any(s => s.IntegratedSecurity))
-                Log(LogLevel.Warning, "An app connects with Windows authentication (its app pool identity); the switcher doesn't change database access for that.");
+        var movedFrom = states.Where(s => !SameServer(s.Server, targetServer))
+                              .Select(s => string.IsNullOrWhiteSpace(s.Server) ? "(no server)" : s.Server!.Trim())
+                              .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (movedFrom.Count > 0)
+            Log(LogLevel.Warning, $"This also moves the apps to another SQL Server: {string.Join(", ", movedFrom)} -> {targetServer}.");
 
-            string? clr = await LoginAccess.ClrWarningAsync(c, targetDb, token);
-            if (clr is not null) Log(LogLevel.Warning, clr);
+        // Everything below is checked on the target server, as the switcher's
+        // own sign-in, before any file is touched.
+        SqlConnection c;
+        try
+        {
+            c = await SqlAccess.OpenAsync(SqlAccess.Admin(admin), token);
+        }
+        catch (SqlException ex)
+        {
+            throw new InvalidOperationException($"Couldn't connect to {targetServer} ({ex.Message}). Nothing was changed.", ex);
         }
 
-        // Prove the apps' own login can open the target before touching any file.
-        foreach (var group in states.GroupBy(s => ConnectionStringFor(s, targetDb)))
+        await using (c)
+        {
+            object? dbId = await SqlAccess.ScalarAsync(c, "SELECT DB_ID(@db);", token, ("@db", targetDb));
+            if (dbId is null)
+                throw new InvalidOperationException($"There is no database called {targetDb} on {targetServer}. Nothing was changed.");
+
+            // The apps normally share one login; fix access for each distinct one.
+            if (options.FixLoginAccess)
+            {
+                foreach (string login in states.Where(s => !s.IntegratedSecurity && !string.IsNullOrWhiteSpace(s.User))
+                                               .Select(s => s.User!).Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        await LoginAccess.EnsureAsync(c, targetDb, login, _log, token);
+                    }
+                    catch (SqlException ex)
+                    {
+                        throw new InvalidOperationException(
+                            $"Couldn't give login \"{login}\" access to {targetDb} on {targetServer} ({ex.Message}). Nothing was changed in the apps' files.", ex);
+                    }
+                }
+
+                string? clr = await LoginAccess.ClrWarningAsync(c, targetDb, token);
+                if (clr is not null) Log(LogLevel.Warning, clr);
+            }
+
+            // Apps on Windows authentication connect as their app pool identity.
+            // The switcher runs as the person using it and can't sign in as that
+            // identity, so a check under its own account would prove nothing
+            // about the apps. Check the database is readable, and say so.
+            var integrated = states.Where(s => s.IntegratedSecurity).ToList();
+            if (integrated.Count > 0)
+            {
+                string titles = string.Join(", ", integrated.Select(s => s.App.Title));
+                try
+                {
+                    await SqlAccess.ScalarInAsync(c, targetDb, "SELECT COUNT(*) FROM dbo.SystemSettings;", token);
+                }
+                catch (SqlException ex)
+                {
+                    throw new InvalidOperationException(
+                        $"{targetDb} on {targetServer} couldn't be read ({ex.Message}). Nothing was changed.", ex);
+                }
+                Log(LogLevel.Warning,
+                    $"{titles}: connect{(integrated.Count == 1 ? "s" : "")} with Windows authentication, as the app pool identity. " +
+                    $"The switcher can't check or change that identity's access, so make sure it can use {targetDb} on {targetServer}.");
+            }
+        }
+
+        // Prove each SQL login the apps use can open the target, signing in
+        // exactly as the app will, before touching any file.
+        foreach (var group in states.Where(s => !s.IntegratedSecurity).GroupBy(s => ConnectionStringFor(s, targetServer, targetDb)))
         {
             string titles = string.Join(", ", group.Select(s => s.App.Title));
+            string login = group.First().User ?? "(no login)";
             try
             {
                 await using var check = await SqlAccess.OpenAsync(SqlAccess.ForCheck(group.Key), token);
                 await SqlAccess.ScalarAsync(check, "SELECT COUNT(*) FROM dbo.SystemSettings;", token);
-                Log(LogLevel.Success, $"{titles}: the apps' login can read {targetDb}.");
+                Log(LogLevel.Success, $"{titles}: login \"{login}\" can read {targetDb} on {targetServer}.");
             }
             catch (SqlException ex)
             {
+                string hint = movedFrom.Count > 0
+                    ? $" The login must exist on {targetServer} with the same password the apps use now."
+                    : string.Empty;
                 throw new InvalidOperationException(
-                    $"{titles} wouldn't be able to use {targetDb} with their login ({ex.Message}). Nothing was changed.", ex);
+                    $"{titles} wouldn't be able to use {targetDb} on {targetServer} with login \"{login}\" ({ex.Message}).{hint} Nothing was changed in the apps' files.", ex);
             }
         }
 
@@ -78,10 +142,10 @@ public sealed class SwitchRunner
                 string path = s.App.AppSettingsPath;
                 byte[] before = await File.ReadAllBytesAsync(path, token);
                 var target = AppSettingsConnectionEditor.Pick(AppSettingsConnectionEditor.Find(before), s.App.ConnectionName!)!;
-                string newValue = ConnectionStringFor(s, targetDb);
+                string newValue = ConnectionStringFor(s, targetServer, targetDb);
                 if (newValue == target.Value)
                 {
-                    Log(LogLevel.Info, $"{s.App.Title}: already on {targetDb}.");
+                    Log(LogLevel.Info, $"{s.App.Title}: already on {targetDb} on {targetServer}.");
                     continue;
                 }
 
@@ -91,7 +155,9 @@ public sealed class SwitchRunner
                 byte[] after = AppSettingsConnectionEditor.Replace(before, target, newValue);
                 originals.Add((path, before));
                 await File.WriteAllBytesAsync(path, after, token);
-                Log(LogLevel.Success, $"{s.App.Title}: {s.Database ?? "(no database)"} -> {targetDb}");
+                Log(LogLevel.Success, SameServer(s.Server, targetServer)
+                    ? $"{s.App.Title}: {s.Database ?? "(no database)"} -> {targetDb}"
+                    : $"{s.App.Title}: {s.Database ?? "(no database)"} on {s.Server ?? "(no server)"} -> {targetDb} on {targetServer}");
             }
         }
         catch
@@ -127,14 +193,28 @@ public sealed class SwitchRunner
         }
 
         Log(allUp ? LogLevel.Success : LogLevel.Warning,
-            allUp ? $"Done. {install.RootFolder} is on {targetDb}. Sign in to Web Desktop again; the old session belongs to the previous database."
+            allUp ? $"Done. {install.RootFolder} is on {targetDb} ({targetServer}). Sign in to Web Desktop again; the old session belongs to the previous database."
                   : $"Switched to {targetDb}, but not every app answered yet. Check the app's stdout log or Event Viewer if it stays down.");
         return allUp;
     }
 
-    /// <summary>The app's current connection string with only the database changed.</summary>
-    public static string ConnectionStringFor(AppConnectionState s, string targetDb) =>
-        ConnectionStringEditor.WithDatabase(s.ConnectionString!, targetDb);
+    public static bool SameServer(string? a, string? b) =>
+        AppConnectionReader.NormaliseServer(a) == AppConnectionReader.NormaliseServer(b);
+
+    /// <summary>The app's current connection string pointed at the target database and server.</summary>
+    public static string ConnectionStringFor(AppConnectionState s, string targetServer, string targetDb) =>
+        ConnectionStringFor(s.ConnectionString!, targetServer, targetDb);
+
+    /// <summary>
+    /// The connection string with the database changed. The server is only
+    /// rewritten when the target really is another server, so ".\X" isn't
+    /// replaced by "MACHINE\X" for no reason.
+    /// </summary>
+    public static string ConnectionStringFor(string connectionString, string targetServer, string targetDb)
+    {
+        string? current = ConnectionStringEditor.Parse(connectionString).Server;
+        return ConnectionStringEditor.WithTarget(connectionString, SameServer(current, targetServer) ? null : targetServer.Trim(), targetDb);
+    }
 
     /// <summary>Requests the site root until it answers with anything but a 5xx, for up to a minute.</summary>
     private async Task<bool> WarmUpAsync(GraniteApp app, CancellationToken token)

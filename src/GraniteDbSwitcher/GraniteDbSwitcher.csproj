@@ -14,8 +14,8 @@
     <!-- Product metadata -->
     <Product>GraniteWMS DB Switcher</Product>
     <Company>Cradle Technology Services</Company>
-    <Version>0.1.1</Version>
-    <Description>Points an installed GraniteWMS stack (Business API, Custodian, Process App) at a different database on the same SQL Server, for testing client databases without an IIS install per client.</Description>
+    <Version>0.2.0</Version>
+    <Description>Points an installed GraniteWMS stack (Business API, Custodian, Process App) at a different database, on the same SQL Server or another one, for testing client databases without an IIS install per client.</Description>
   </PropertyGroup>
 
   <ItemGroup>

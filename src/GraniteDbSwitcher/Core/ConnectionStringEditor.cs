@@ -145,10 +145,21 @@ public sealed class ConnectionStringEditor
 
     public void SetDatabase(string database) => Set(DatabaseKeys, database, "Initial Catalog");
 
+    public void SetServer(string server) => Set(ServerKeys, server, "Data Source");
+
     /// <summary>The same connection string with only the database changed.</summary>
-    public static string WithDatabase(string connectionString, string database)
+    public static string WithDatabase(string connectionString, string database) =>
+        WithTarget(connectionString, null, database);
+
+    /// <summary>
+    /// The same connection string with the database changed and, when
+    /// <paramref name="server"/> is given, the server too. Everything else
+    /// (login, password, pool settings, keyword spelling) stays as written.
+    /// </summary>
+    public static string WithTarget(string connectionString, string? server, string database)
     {
         var e = Parse(connectionString);
+        if (server is not null) e.SetServer(server);
         e.SetDatabase(database);
         return e.ToString();
     }
